@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-03: hashes the bitcode with LLVM's SHA-256 instead of sha256.hpp.
 #include "metallib_writer.hpp"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/Constants.h"
@@ -29,8 +30,9 @@ void MetallibWriter::Write(const llvm::Module &module, raw_ostream &OS) {
   raw_svector_ostream bitcode_stream(bitcode);
   WriteBitcodeToFile(module, bitcode_stream, false, nullptr, true);
 
-  auto hash =
-    compute_sha256_hash((const uint8_t *)bitcode.data(), bitcode.size());
+  auto hash = SHA256::hash(
+    ArrayRef<uint8_t>((const uint8_t *)bitcode.data(), bitcode.size())
+  );
 
   raw_svector_ostream public_metadata_stream(public_metadata);
   raw_svector_ostream private_metadata_stream(private_metadata);

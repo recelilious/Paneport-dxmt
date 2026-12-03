@@ -1,7 +1,8 @@
+// Changed for Paneport on 2026-12-03: hashes the bitcode with LLVM's SHA-256 instead of sha256.hpp.
 #pragma once
 #include "llvm/IR/Module.h"
 #include <cstdint>
-#include "sha256.hpp"
+#include "llvm/Support/SHA256.h"
 
 namespace dxmt::metallib {
 
@@ -72,7 +73,7 @@ struct __attribute__((packed)) MTLB_TYPE_TAG {
 struct __attribute__((packed)) MTLB_HASH_TAG {
   MTLBFourCC TAG = MTLBFourCC::Hash;
   uint16_t TAG_SIZE = 0x20;
-  sha256_hash hash;
+  std::array<uint8_t, 32> hash;
 };
 
 struct __attribute__((packed)) MTLB_OFFT_TAG {
