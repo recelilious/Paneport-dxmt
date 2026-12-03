@@ -1,3 +1,4 @@
+# Changed for Paneport on 2026-12-03: adds dllcrt_win32.c and a linker map.
 winemetal_src = [
   'main.c',
   'airconv_thunks.c',
@@ -5,6 +6,9 @@ winemetal_src = [
 ]
 
 winemetal_ld_args = []
+if dllcrt_src != []
+  winemetal_ld_args += ['-Wl,-Map=' + join_paths(meson.current_build_dir(), 'winemetal.map')]
+endif
 
 winemetal_link_depends = []
 
@@ -34,7 +38,7 @@ else
   error('One of the options -Dwine_build_path or -Dwine_install_path is required')
 endif
 
-winemetal_dll = shared_library('winemetal', winemetal_src,
+winemetal_dll = shared_library('winemetal', winemetal_src, dllcrt_src,
   name_prefix         : '',
   dependencies        : [ lib_winecrt0, lib_ntdll, lib_dbghelp, airconv_forward_dep ],
   include_directories : dxmt_include_path,

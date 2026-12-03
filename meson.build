@@ -1,4 +1,4 @@
-# Changed for Paneport on 2026-12-03: builds the Unix side for iOS as well (build-ios.txt), and uses the host's 16 KiB pages on arm64.
+# Changed for Paneport on 2026-12-03: builds the Unix side for iOS as well (build-ios.txt), uses the host's 16 KiB pages on arm64, and gives the ARM64X modules an entry point that leaves x18 alone.
 project('dxmt', ['c', 'cpp'], version : 'v0.1', meson_version: '>=1.3.0', default_options : [ 
   'cpp_std=c++20', 
   'warning_level=2', 
@@ -105,7 +105,7 @@ if not fs.is_file('include/native/directx/d3d11.h')
   error('Don\'t forget to clone submodules. `git submodule update --init --recursive`')
 endif
 
-if dxmt_crossbuild
+if dxmt_unix_native
   res_ext = '.o'
   wrc = find_program('windres')
   wrc_generator = generator(wrc,
@@ -229,6 +229,14 @@ if dxmt_crossbuild
   add_project_arguments(['-arch', native_compiler_arch], language: 'c',  native: true)
   add_project_arguments(['-arch', native_compiler_arch], language: 'cpp',  native: true)
   add_project_link_arguments(['-arch', native_compiler_arch], language: 'cpp',  native: true)
+endif
+
+# The ARM64X modules have an entry point of their own, because the toolchain's reads x18.
+dllcrt_src = []
+if dxmt_unix_native and cpu_family == 'aarch64'
+  dllcrt_src = files('src/util/dllcrt_win32.c')
+  # Not through get_supported_link_arguments, whose test program needs the startup object.
+  add_project_link_arguments('-nostartfiles', language: ['c', 'cpp'])
 endif
 
 subdir('libs')
