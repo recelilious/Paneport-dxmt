@@ -1,3 +1,4 @@
+# Changed for Paneport on 2026-12-03: aligns sections to 16 KiB, the page size of Apple silicon.
 [binaries]
 c = 'arm64ec-w64-mingw32-gcc'
 cpp = 'arm64ec-w64-mingw32-g++'
@@ -11,8 +12,8 @@ needs_exe_wrapper = true
 [built-in options]
 c_args = ['-marm64x']
 cpp_args = ['-marm64x']
-c_link_args = ['-marm64x']
-cpp_link_args = ['-marm64x']
+c_link_args = ['-marm64x', '-Wl,--section-alignment,16384']
+cpp_link_args = ['-marm64x', '-Wl,--section-alignment,16384']
 
 [host_machine]
 system = 'windows'
