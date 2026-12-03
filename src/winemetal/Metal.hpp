@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 #pragma once
 
 #include "./winemetal.h"
