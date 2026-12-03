@@ -845,6 +845,12 @@ public:
     return Reference<Library>(MTLDevice_newLibrary(handle, data, &error.handle));
   }
 
+  /** The library of DXMT's own Metal functions, which the Unix side holds for its platform. */
+  Reference<Library>
+  newInternalLibrary(Error &error) {
+    return Reference<Library>(MTLDevice_newInternalLibrary(handle, &error.handle));
+  }
+
   Reference<Library>
   newLibraryWithSource(std::string_view view, Error &error) {
     return Reference<Library>(MTLDevice_newLibraryWithSource(handle, view.data(), view.length(), &error.handle));

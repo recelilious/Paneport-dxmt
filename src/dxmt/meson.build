@@ -1,3 +1,4 @@
+# Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 dxmt_src = [
   'dxmt_format.cpp',
   'dxmt_names.cpp',
@@ -25,17 +26,7 @@ dxmt_src = [
   'dxmt_keyed_mutex.cpp',
 ]
 
-dxmt_shaders = [
-  'dxmt_command.metal'
-]
-
-dxmt_shaders_ir = metalir_generator.process(dxmt_shaders)
-
-dxmt_shaders_lib = metallib_generator.process(dxmt_shaders_ir)
-
-dxmt_shaders_header = hexdump_generator.process(dxmt_shaders_lib)
-
-dxmt_lib = static_library('dxmt', dxmt_src, dxmt_shaders_header, dxmt_version,
+dxmt_lib = static_library('dxmt', dxmt_src, dxmt_version,
   dependencies        : [ util_dep, airconv_forward_dep, winemetal_dep ],
   include_directories : [ dxmt_include_path ],
 )

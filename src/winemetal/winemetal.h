@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 #ifndef _WINEMETAL_H
 #define _WINEMETAL_H
 
@@ -2142,6 +2143,8 @@ WINEMETAL_API obj_handle_t MTLDevice_newIndirectCommandBuffer(
 
 WINEMETAL_API obj_handle_t
 MTLDevice_newLibraryWithSource(obj_handle_t device, const char *source, uint64_t length, obj_handle_t *err_out);
+
+WINEMETAL_API obj_handle_t MTLDevice_newInternalLibrary(obj_handle_t device, obj_handle_t *err_out);
 
 WINEMETAL_API void MTLTexture_getBytes(
     obj_handle_t texture, struct WMTOrigin origin, struct WMTSize size, uint64_t level, uint64_t slice,

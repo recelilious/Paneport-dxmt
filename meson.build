@@ -1,3 +1,4 @@
+# Changed for Paneport on 2026-12-03: builds the Unix side for iOS as well (build-ios.txt), and uses the host's 16 KiB pages on arm64.
 project('dxmt', ['c', 'cpp'], version : 'v0.1', meson_version: '>=1.3.0', default_options : [ 
   'cpp_std=c++20', 
   'warning_level=2', 
@@ -8,6 +9,10 @@ project('dxmt', ['c', 'cpp'], version : 'v0.1', meson_version: '>=1.3.0', defaul
 fs = import('fs')
 
 dxmt_crossbuild = meson.is_cross_build()
+# Only the Unix side is built for iOS, and there the host machine is the one that it runs on.
+dxmt_ios = dxmt_crossbuild and host_machine.system() == 'darwin'
+# The Unix side is built for the build machine when the host machine is Windows.
+dxmt_unix_native = dxmt_crossbuild and not dxmt_ios
 
 cpp = meson.get_compiler('cpp')
 cc = meson.get_compiler('c')
@@ -26,7 +31,7 @@ dxmt_native_include_dirs = [
   './include/native/directx',
 ]
 
-if not dxmt_crossbuild
+if not dxmt_crossbuild or dxmt_ios
   dxmt_include_dirs += dxmt_native_include_dirs
 endif
 
@@ -114,14 +119,23 @@ endif
 
 xcrun = find_program('xcrun')
 
+# The platform of the Metal functions that DXMT compiles at build time.
+if dxmt_ios
+  metal_sdk = 'iphoneos'
+  metal_args = ['-std=metal3.1', '--target=air64-apple-ios26.0']
+else
+  metal_sdk = 'macosx'
+  metal_args = ['-std=metal3.1', '--target=air64-apple-macos14.0']
+endif
+
 metalir_generator = generator(xcrun,
   output    : [ '@BASENAME@.air'],
-  arguments : [ '-sdk', 'macosx', 'metal', '-o', '@OUTPUT@', '-c', '@INPUT@', '@EXTRA_ARGS@'],
+  arguments : [ '-sdk', metal_sdk, 'metal', '-o', '@OUTPUT@', '-c', '@INPUT@', '@EXTRA_ARGS@'],
 )
 
 metallib_generator = generator(xcrun,
   output    : [ '@BASENAME@.metallib'],
-  arguments : [ '-sdk', 'macosx', 'metallib', '-o', '@OUTPUT@', '@INPUT@'],
+  arguments : [ '-sdk', metal_sdk, 'metallib', '-o', '@OUTPUT@', '@INPUT@'],
 )
 
 xxd = find_program('xxd')
@@ -131,19 +145,34 @@ hexdump_generator = generator(xxd,
   arguments : [ '-n', '@BASENAME@', '-i', '@INPUT@', '@OUTPUT@'],
 )
 
+# The library of DXMT's own Metal functions, which the Unix side holds for its platform.
+dxmt_command_header = hexdump_generator.process(
+  metallib_generator.process(
+    metalir_generator.process('src/dxmt/dxmt_command.metal', extra_args: metal_args)))
+
 dxmt_debug = get_option('dxmt_debug')
 
 if dxmt_debug
 add_project_arguments('-DDXMT_DEBUG=1', language: 'cpp')
 endif
 
-add_project_arguments('-DDXMT_PAGE_SIZE=4096', language: 'cpp')
+# Metal takes memory without a copy only at the page size of the host, 16 KiB on arm64.
+add_project_arguments('-DDXMT_PAGE_SIZE=' + (cpu_family == 'aarch64' ? '16384' : '4096'), language: 'cpp')
 
 dxmt_version = vcs_tag(
   command: ['git', 'describe', '--always'],
   input:  'version.h.in',
   output: 'version.h',
 )
+
+if dxmt_ios
+  add_project_arguments(cpp.get_supported_arguments(native_compiler_args), language: 'cpp')
+  add_project_arguments(cc.get_supported_arguments(native_compiler_args), language: 'c')
+  subdir('libs')
+  subdir('src/airconv')
+  subdir('src/winemetal/unix')
+  subdir_done()
+endif
 
 if dxmt_crossbuild
   wine_builtin_dll = get_option('wine_builtin_dll')

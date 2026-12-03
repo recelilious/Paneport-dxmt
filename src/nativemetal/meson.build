@@ -1,3 +1,4 @@
+# Changed for Paneport on 2026-12-03: holds the library of DXMT's own Metal functions.
 winemetal_src = [
   '../winemetal/winemetal_thunks.c',
   '../winemetal/unix/winemetal_unix.c',
@@ -13,7 +14,7 @@ winemetal_ld_args = [
   '-lsqlite3',
 ]
 
-winemetal_dll = shared_library('winemetal', winemetal_src,
+winemetal_dll = shared_library('winemetal', winemetal_src, dxmt_command_header,
   name_prefix         : '',
   dependencies        : [ airconv_dep_darwin ],
   include_directories : [ dxmt_include_path, include_directories('.') ],

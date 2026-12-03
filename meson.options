@@ -1,9 +1,11 @@
+# Changed for Paneport on 2026-12-03: adds wine_ios_unix_path.
 option('native_llvm_path', type : 'string', value: '/usr/local/opt/llvm@15')
 option('build_airconv_for_windows', type : 'boolean', value : false)
 option('dxmt_debug', type : 'boolean', value : false)
 option('dxmt_native', type : 'boolean', value : false, deprecated : true)
 option('wine_build_path', type : 'string')
 option('wine_install_path', type : 'string')
+option('wine_ios_unix_path', type : 'string', description : 'The folder of the ntdll.so that winemetal.so links for iOS')
 option('wine_builtin_dll', type : 'boolean', value : true)
 option('enable_tests', type : 'boolean', value : false)
 option('enable_nvapi', type : 'boolean', value : false)

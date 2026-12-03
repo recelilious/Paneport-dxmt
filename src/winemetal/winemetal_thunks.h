@@ -1,4 +1,5 @@
 
+// Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 #ifndef __WINEMETAL_THUNKS_H
 #define __WINEMETAL_THUNKS_H
 
@@ -113,6 +114,12 @@ struct unixcall_mtltexture_newtextureview {
 struct unixcall_mtldevice_newlibrary {
   obj_handle_t device;
   obj_handle_t data;
+  obj_handle_t ret_error;
+  obj_handle_t ret_library;
+};
+
+struct unixcall_mtldevice_newinternallibrary {
+  obj_handle_t device;
   obj_handle_t ret_error;
   obj_handle_t ret_library;
 };

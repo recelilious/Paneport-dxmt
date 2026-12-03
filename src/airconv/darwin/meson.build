@@ -1,3 +1,4 @@
+# Changed for Paneport on 2026-12-03: builds for iOS, where Paneport's LLVM uses none of zlib, curses and libxml2.
 native_llvm_path = get_option('native_llvm_path')
 
 if not native_llvm_path.startswith('/')
@@ -11,8 +12,12 @@ endif
 
 llvm_ld_flags_darwin = [
   '-L'+join_paths(native_llvm_path, 'lib'),
-  '-lm', '-lz', '-lcurses', '-lxml2'
+  '-lm'
 ]
+
+if not dxmt_ios
+  llvm_ld_flags_darwin += ['-lz', '-lcurses', '-lxml2']
+endif
 
 if native_llvm_path.startswith('/usr/local/opt') or native_llvm_path.startswith('/opt/homebrew/opt')
   homebrew_prefix = native_llvm_path.startswith('/opt/homebrew/opt') ? '/opt/homebrew' : '/usr/local'
@@ -27,7 +32,7 @@ airconv_lib_darwin = static_library('airconv', airconv_src,
   cpp_args            : [ airconv_args ],
   dependencies        : [ dxbc_parser_native_dep ],
   link_args           : llvm_ld_flags_darwin,
-  native              : dxmt_crossbuild
+  native              : dxmt_unix_native
 )
 
 airconv_dep_darwin = declare_dependency(
@@ -36,10 +41,12 @@ airconv_dep_darwin = declare_dependency(
   link_args           : [ llvm_ld_flags_darwin, llvm_deps ] # meh
 )
 
+if not dxmt_ios
 executable('airconv', airconv_src + airconv_cli_src,
   include_directories : [ dxmt_include_path, llvm_include_path_darwin ],
   cpp_args            : [ airconv_args ],
   dependencies        : [ dxbc_parser_native_dep ],
   link_args           : [ llvm_ld_flags_darwin, llvm_deps ],
-  native              : dxmt_crossbuild
+  native              : dxmt_unix_native
 )
+endif

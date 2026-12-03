@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 recelilious and the Paneport contributors
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+# Builds only winemetal.so, the Unix side, for iOS devices. The PE modules are those of
+# build-arm64ec.txt. The compiler and the linker come from Xcode through xcrun.
+
+[binaries]
+c = ['xcrun', '-sdk', 'iphoneos', 'clang']
+cpp = ['xcrun', '-sdk', 'iphoneos', 'clang++']
+ar = ['xcrun', '-sdk', 'iphoneos', 'ar']
+strip = ['xcrun', '-sdk', 'iphoneos', 'strip']
+
+[properties]
+needs_exe_wrapper = true
+
+[built-in options]
+c_args = ['-target', 'arm64-apple-ios26.0']
+cpp_args = ['-target', 'arm64-apple-ios26.0']
+c_link_args = ['-target', 'arm64-apple-ios26.0']
+cpp_link_args = ['-target', 'arm64-apple-ios26.0']
+
+[host_machine]
+system = 'darwin'
+subsystem = 'ios'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'

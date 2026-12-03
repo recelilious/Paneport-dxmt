@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 #ifdef _WIN32
 #define WINEMETAL_API __declspec(dllexport)
 #else
@@ -1330,4 +1331,16 @@ MTLTexture_getBytes(
   params.bytes_per_row = bytes_per_row;
   params.bytes_per_image = bytes_per_image;
   UNIX_CALL(145, &params);
+}
+
+WINEMETAL_API obj_handle_t
+MTLDevice_newInternalLibrary(obj_handle_t device, obj_handle_t *err_out) {
+  struct unixcall_mtldevice_newinternallibrary params;
+  params.device = device;
+  params.ret_error = 0;
+  params.ret_library = 0;
+  UNIX_CALL(146, &params);
+  if (err_out)
+    *err_out = params.ret_error;
+  return params.ret_library;
 }

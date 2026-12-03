@@ -1,3 +1,4 @@
+# Changed for Paneport on 2026-12-03: takes the platform of its Metal functions from the top meson.build.
 airconv_src = files([
  'airconv_context.cpp',
  'air_type.cpp',
@@ -75,7 +76,7 @@ airconv_shaders = [
 
 airconv_shaders_ir = metalir_generator.process(
   airconv_shaders,
-  extra_args: ['-std=metal3.1', '--target=air64-apple-macos14.0'],
+  extra_args: metal_args,
 )
 airconv_shaders_header = hexdump_generator.process(airconv_shaders_ir)
 

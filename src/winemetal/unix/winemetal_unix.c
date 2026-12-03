@@ -1,21 +1,45 @@
+// Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
+// Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
 #include <stdatomic.h>
 #include <dlfcn.h>
+#include <TargetConditionals.h>
+#if !TARGET_OS_IPHONE
 #import <Cocoa/Cocoa.h>
 #import <ColorSync/ColorSync.h>
+#endif
+#import <Foundation/Foundation.h>
 #import <CoreFoundation/CFRunLoop.h>
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 #import <QuartzCore/QuartzCore.h>
-#include "objc/objc-runtime.h"
+#include <objc/message.h>
+#include <objc/runtime.h>
+#if !TARGET_OS_IPHONE
 #include <bootstrap.h>
+#endif
 #include <mach/mach_port.h>
 #define WINEMETAL_API
 #include "../winemetal_thunks.h"
 #include "../airconv_thunks.h"
+#include "dxmt_command.h"
 
 typedef int NTSTATUS;
 #define STATUS_SUCCESS 0
 #define STATUS_UNSUCCESSFUL 0xC0000001
+
+#if TARGET_OS_IPHONE
+#include "winemetal_ios.h"
+#endif
+
+/* iOS has no managed storage: its devices share all memory with the CPU. */
+static MTLResourceOptions
+to_metal_resource_options(uint64_t options) {
+#if TARGET_OS_IPHONE
+  if ((options & MTLResourceStorageModeMask) == WMTResourceStorageModeManaged)
+    options &= ~(uint64_t)MTLResourceStorageModeMask;
+#endif
+  return (MTLResourceOptions)options;
+}
 
 void
 execute_on_main(dispatch_block_t block) {
@@ -161,10 +185,10 @@ _MTLDevice_newBuffer(void *obj) {
   if (info->memory.ptr) {
     buffer = [device newBufferWithBytesNoCopy:info->memory.ptr
                                        length:info->length
-                                      options:(enum MTLResourceOptions)info->options
+                                      options:to_metal_resource_options(info->options)
                                   deallocator:NULL];
   } else {
-    buffer = [device newBufferWithLength:info->length options:(enum MTLResourceOptions)info->options];
+    buffer = [device newBufferWithLength:info->length options:to_metal_resource_options(info->options)];
     info->memory.ptr = [buffer storageMode] == MTLStorageModePrivate ? NULL : [buffer contents];
   }
   params->ret = (obj_handle_t)buffer;
@@ -249,7 +273,7 @@ fill_texture_descriptor(MTLTextureDescriptor *desc, struct WMTTextureInfo *info)
   desc.mipmapLevelCount = info->mipmap_level_count;
   desc.sampleCount = info->sample_count;
   desc.usage = (MTLTextureUsage)info->usage;
-  desc.resourceOptions = (MTLResourceOptions)info->options;
+  desc.resourceOptions = to_metal_resource_options(info->options);
 };
 
 void
@@ -1296,7 +1320,9 @@ _MTLTexture_replaceRegion(void *obj) {
 static NTSTATUS
 _MTLBuffer_didModifyRange(void *obj) {
   struct unixcall_generic_obj_uint64_uint64_ret *params = obj;
+#if !TARGET_OS_IPHONE
   [(id<MTLBuffer>)params->handle didModifyRange:NSMakeRange(params->arg, params->ret)];
+#endif
   return STATUS_SUCCESS;
 }
 
@@ -1529,6 +1555,8 @@ _NSString_alloc_init(void *obj) {
   return STATUS_SUCCESS;
 }
 
+#if !TARGET_OS_IPHONE
+
 static bool
 developer_hud_uses_metric_service(void) {
   NSOperatingSystemVersion version = [NSProcessInfo processInfo].operatingSystemVersion;
@@ -1592,6 +1620,8 @@ _DeveloperHUDProperties_remove(void *obj) {
   return STATUS_SUCCESS;
 }
 
+#endif
+
 static NTSTATUS
 _MetalDrawable_texture(void *obj) {
   struct unixcall_generic_obj_obj_ret *params = obj;
@@ -1630,7 +1660,9 @@ _MetalLayer_setProps(void *obj) {
     layer.opaque = props->opaque;
     layer.framebufferOnly = props->framebuffer_only;
     layer.contentsScale = props->contents_scale;
+#if !TARGET_OS_IPHONE
     layer.displaySyncEnabled = props->display_sync_enabled;
+#endif
     layer.drawableSize = CGSizeMake(props->drawable_width, props->drawable_height);
     layer.pixelFormat = to_metal_pixel_format(props->pixel_format);
   });
@@ -1646,12 +1678,18 @@ _MetalLayer_getProps(void *obj) {
   props->opaque = layer.opaque;
   props->framebuffer_only = layer.framebufferOnly;
   props->contents_scale = layer.contentsScale;
+#if TARGET_OS_IPHONE
+  props->display_sync_enabled = true;
+#else
   props->display_sync_enabled = layer.displaySyncEnabled;
+#endif
   props->drawable_height = layer.drawableSize.height;
   props->drawable_width = layer.drawableSize.width;
   props->pixel_format = layer.pixelFormat;
   return STATUS_SUCCESS;
 }
+
+#if !TARGET_OS_IPHONE
 
 typedef struct macdrv_opaque_metal_device *macdrv_metal_device;
 typedef struct macdrv_opaque_metal_view *macdrv_metal_view;
@@ -1736,6 +1774,8 @@ _ReleaseMetalView(void *obj) {
 
   return STATUS_SUCCESS;
 }
+
+#endif
 
 static NTSTATUS
 thunk_SM50Initialize(void *args) {
@@ -2283,6 +2323,8 @@ _MetalLayer_setColorSpace(void *obj) {
   return STATUS_SUCCESS;
 }
 
+#if !TARGET_OS_IPHONE
+
 static NTSTATUS
 _WMTGetPrimaryDisplayId(void *obj) {
   struct unixcall_generic_obj_ret *params = obj;
@@ -2442,6 +2484,8 @@ _MetalLayer_getEDRValue(void *obj) {
   return STATUS_SUCCESS;
 }
 
+#endif
+
 static NTSTATUS
 _MTLLibrary_newFunctionWithConstants(void *obj) {
   struct unixcall_mtllibrary_newfunction_with_constants *params = obj;
@@ -2459,6 +2503,8 @@ _MTLLibrary_newFunctionWithConstants(void *obj) {
   [values release];
   return STATUS_SUCCESS;
 }
+
+#if !TARGET_OS_IPHONE
 
 static NTSTATUS
 _WMTQueryDisplaySetting(void *obj) {
@@ -2524,6 +2570,8 @@ _WMTQueryDisplaySettingForLayer(void *obj) {
 
   return STATUS_SUCCESS;
 }
+
+#endif
 
 static NTSTATUS
 _MTLCommandBuffer_encodeWaitForEvent(void *obj) {
@@ -2656,8 +2704,10 @@ static NTSTATUS
 _MTLBuffer_updateContents(void *obj) {
   struct unixcall_mtlbuffer_updatecontents *params = obj;
   memcpy((void *)((char *)[(id<MTLBuffer>)params->buffer contents] + params->offset), params->data.ptr, params->length);
+#if !TARGET_OS_IPHONE
   if ([(id<MTLBuffer>)params->buffer storageMode] == MTLStorageModeManaged)
     [(id<MTLBuffer>)params->buffer didModifyRange:NSMakeRange(params->offset, params->length)];
+#endif
   return STATUS_SUCCESS;
 }
 
@@ -2712,6 +2762,8 @@ _DispatchData_alloc_init(void *obj) {
   params->ret = (obj_handle_t)dispatch_data_create((void *)params->handle, params->arg, NULL, NULL);
   return STATUS_SUCCESS;
 }
+
+#if !TARGET_OS_IPHONE
 
 @interface MTLSharedTextureHandle ()
 
@@ -2815,6 +2867,8 @@ _MTLDevice_newSharedEventWithMachPort(void *obj) {
   params->ret_event = (obj_handle_t)[deviceSPI newSharedEventWithMachPort:params->mach_port];
   return STATUS_SUCCESS;
 }
+
+#endif
 
 static NTSTATUS
 _MTLDevice_registryID(void *obj) {
@@ -3021,7 +3075,7 @@ _MTLDevice_newHeap(void *obj) {
   id<MTLDevice> device = (id<MTLDevice>)params->device;
   struct WMTHeapInfo const *info = params->info.ptr;
   MTLHeapDescriptor *desc = [[MTLHeapDescriptor alloc] init];
-  desc.resourceOptions = (MTLResourceOptions)info->options;
+  desc.resourceOptions = to_metal_resource_options(info->options);
   desc.sparsePageSize = (MTLSparsePageSize)info->sparse_page_size;
   desc.type = (MTLHeapType)info->type;
   desc.size = info->size;
@@ -3037,7 +3091,7 @@ _MTLDevice_heapBufferSizeAndAlign(void *obj) {
   struct unixcall_mtldevice_heapbuffersizeandalign *params = obj;
   id<MTLDevice> device = (id<MTLDevice>)params->device;
   MTLSizeAndAlign ret =
-      [device heapBufferSizeAndAlignWithLength:params->length options:(MTLResourceOptions)params->options];
+      [device heapBufferSizeAndAlignWithLength:params->length options:to_metal_resource_options(params->options)];
   params->ret_size = ret.size;
   params->ret_align = ret.align;
   return STATUS_SUCCESS;
@@ -3064,10 +3118,10 @@ _MTLHeap_newBuffer(void *obj) {
   struct WMTBufferInfo *info = params->info.ptr;
   id<MTLBuffer> buffer;
   if (~params->offset == 0)
-    buffer = [heap newBufferWithLength:info->length options:(enum MTLResourceOptions)info->options];
+    buffer = [heap newBufferWithLength:info->length options:to_metal_resource_options(info->options)];
   else
     buffer =
-        [heap newBufferWithLength:info->length options:(enum MTLResourceOptions)info->options offset:params->offset];
+        [heap newBufferWithLength:info->length options:to_metal_resource_options(info->options) offset:params->offset];
   info->memory.ptr = [heap storageMode] == MTLStorageModePrivate ? NULL : [buffer contents];
 
   params->ret = (obj_handle_t)buffer;
@@ -3133,7 +3187,7 @@ _MTLDevice_newIndirectCommandBuffer(void *obj) {
   id<MTLIndirectCommandBuffer> icb =
       [device newIndirectCommandBufferWithDescriptor:desc
                                      maxCommandCount:params->max_count
-                                             options:(MTLResourceOptions)params->options];
+                                             options:to_metal_resource_options(params->options)];
   params->ret = (obj_handle_t)icb;
   info->gpu_resource_id = [icb gpuResourceID]._impl;
   [desc release];
@@ -3153,6 +3207,18 @@ _MTLDevice_newLibraryWithSource(void *obj) {
   params->ret_error = (obj_handle_t)[err retain];
   [source release];
   [options release];
+  return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+_MTLDevice_newInternalLibrary(void *obj) {
+  struct unixcall_mtldevice_newinternallibrary *params = obj;
+  dispatch_data_t data =
+      dispatch_data_create(dxmt_command, dxmt_command_len, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  NSError *err = NULL;
+  params->ret_library = (obj_handle_t)[(id<MTLDevice>)params->device newLibraryWithData:data error:&err];
+  params->ret_error = (obj_handle_t)[err retain];
+  dispatch_release(data);
   return STATUS_SUCCESS;
 }
 
@@ -3328,6 +3394,7 @@ const void *__wine_unix_call_funcs[] = {
     &_MTLDevice_newIndirectCommandBuffer,
     &_MTLDevice_newLibraryWithSource,
     &_MTLTexture_getBytes,
+    &_MTLDevice_newInternalLibrary,
 };
 
 #ifndef DXMT_NATIVE
@@ -3478,5 +3545,6 @@ const void *__wine_unix_call_wow64_funcs[] = {
     &_MTLDevice_newIndirectCommandBuffer,
     &_MTLDevice_newLibraryWithSource,
     &_MTLTexture_getBytes,
+    &_MTLDevice_newInternalLibrary,
 };
 #endif

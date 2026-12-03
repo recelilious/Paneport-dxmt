@@ -1,9 +1,8 @@
+// Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 #include "dxmt_command.hpp"
 #include "Metal.hpp"
 #include "dxmt_context.hpp"
 #include "dxmt_format.hpp"
-
-#include "dxmt_command.h"
 
 #define CREATE_PIPELINE(name)                                                                                          \
   auto name##_function = library.newFunction(#name);           \
@@ -13,7 +12,7 @@ namespace dxmt {
 
 InternalCommandLibrary::InternalCommandLibrary(WMT::Device device) {
   WMT::Reference<WMT::Error> error;
-  library_ = device.newLibrary(dxmt_command, dxmt_command_len, error);
+  library_ = device.newInternalLibrary(error);
 
   if (error) {
     ERR("Failed to create internal command library: ", error.description().getUTF8String());
