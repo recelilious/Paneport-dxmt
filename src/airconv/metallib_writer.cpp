@@ -1,5 +1,6 @@
-// Changed for Paneport on 2026-12-03: hashes the bitcode with LLVM's SHA-256 instead of sha256.hpp.
+// Changed for Paneport on 2026-12-03: hashes the bitcode with LLVM's SHA-256 instead of sha256.hpp, and names iOS as the library's platform there.
 #include "metallib_writer.hpp"
+#include "air_platform.hpp"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/Constants.h"
 
@@ -393,12 +394,12 @@ void MetallibWriter::Write(const llvm::Module &module, raw_ostream &OS) {
   header.BitcodeSize = bitcode.size();
 
   header.Type = FileType::MTLBType_Executable; // executable
-  header.Platform = Platform::MTLBPlatform_macOS;
+  header.Platform = air_platform::metallib_platform;
   header.VersionMajor = 2;
   header.VersionMinor = 7;
-  header.OS = OS::MTLBOS_macOS;
-  header.OSVersionMajor = 14;
-  header.OSVersionMinor = 4;
+  header.OS = air_platform::metallib_os;
+  header.OSVersionMajor = air_platform::os_major;
+  header.OSVersionMinor = air_platform::os_minor;
 
   // write to stream
   OS << value(header);

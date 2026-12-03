@@ -119,10 +119,11 @@ endif
 
 xcrun = find_program('xcrun')
 
-# The platform of the Metal functions that DXMT compiles at build time.
+# The platform of the Metal functions that DXMT compiles at build time. The shader converter
+# links some of them into the shaders it generates, so the targets match air_platform.hpp.
 if dxmt_ios
   metal_sdk = 'iphoneos'
-  metal_args = ['-std=metal3.1', '--target=air64-apple-ios26.0']
+  metal_args = ['-std=metal3.1', '--target=air64-apple-ios17.0']
 else
   metal_sdk = 'macosx'
   metal_args = ['-std=metal3.1', '--target=air64-apple-macos14.0']

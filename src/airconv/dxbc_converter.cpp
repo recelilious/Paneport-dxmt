@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-03: names iOS as the platform of the generated shaders there.
 #include "dxbc_converter.hpp"
 #include "DXBCParser/BlobContainer.h"
 #include "DXBCParser/ShaderBinary.h"
@@ -23,6 +24,7 @@
 #include "nt/air_builder.hpp"
 #include "shader_common.hpp"
 
+#include "air_platform.hpp"
 #include "airconv_context.hpp"
 
 #include "ftl.hpp"
@@ -212,7 +214,7 @@ void setup_metal_version(llvm::Module &module, SM50_SHADER_METAL_VERSION metal_v
     airLangVersion->addOperand(MDTuple::get(
         context, {createString("Metal"), createUnsignedInteger(3), createUnsignedInteger(2), createUnsignedInteger(0)}
     ));
-    module.setTargetTriple("air64-apple-macosx15.0.0");
+    module.setTargetTriple(air_platform::triple_metal_320);
     break;
   }
   default: {

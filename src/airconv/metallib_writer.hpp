@@ -1,4 +1,4 @@
-// Changed for Paneport on 2026-12-03: hashes the bitcode with LLVM's SHA-256 instead of sha256.hpp.
+// Changed for Paneport on 2026-12-03: hashes the bitcode with LLVM's SHA-256 instead of sha256.hpp, and knows iOS as a platform.
 #pragma once
 #include "llvm/IR/Module.h"
 #include <cstdint>
@@ -26,7 +26,10 @@ enum class MTLBFourCC : uint32_t {
 
 const uint32_t MTLB_Magic = MTLB_FOURCC('M', 'T', 'L', 'B');
 
-enum class Platform : uint16_t { MTLBPlatform_macOS = 0x8001 };
+enum class Platform : uint16_t {
+  MTLBPlatform_iOS = 0x0001,
+  MTLBPlatform_macOS = 0x8001,
+};
 
 enum class FileType : uint8_t {
   MTLBType_Executable = 0x00,
@@ -34,6 +37,7 @@ enum class FileType : uint8_t {
 
 enum class OS : uint8_t {
   MTLBOS_macOS = 0x81,
+  MTLBOS_iOS = 0x82,
 };
 
 typedef struct __attribute__((packed)) {
