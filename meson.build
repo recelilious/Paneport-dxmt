@@ -1,4 +1,4 @@
-# Changed for Paneport on 2026-12-03: builds the Unix side for iOS as well (build-ios.txt), uses the host's 16 KiB pages on arm64, and gives the ARM64X modules an entry point that leaves x18 alone.
+# Changed for Paneport on 2026-12-03: builds the Unix side for iOS as well (build-ios.txt), uses the host's 16 KiB pages on arm64, gives the ARM64X modules an entry point that leaves x18 alone, and links the C++ runtime into them.
 project('dxmt', ['c', 'cpp'], version : 'v0.1', meson_version: '>=1.3.0', default_options : [ 
   'cpp_std=c++20', 
   'warning_level=2', 
@@ -236,8 +236,10 @@ endif
 dllcrt_src = []
 if dxmt_unix_native and cpu_family == 'aarch64'
   dllcrt_src = files('src/util/dllcrt_win32.c')
-  # Not through get_supported_link_arguments, whose test program needs the startup object.
-  add_project_link_arguments('-nostartfiles', language: ['c', 'cpp'])
+  # Not through get_supported_link_arguments, whose test program needs the startup object. That
+  # test also refused -static for this target, and the modules then imported libc++.dll and
+  # libunwind.dll, which no Windows has.
+  add_project_link_arguments('-nostartfiles', '-static', '-Wl,--file-alignment=4096', language: ['c', 'cpp'])
 endif
 
 subdir('libs')
