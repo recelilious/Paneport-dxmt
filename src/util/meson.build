@@ -1,3 +1,4 @@
+# Changed for Paneport on 2026-12-03: adds cxa_globals_win32.cpp.
 util_src = files([
   'util_env.cpp',
   'util_string.cpp',
@@ -35,6 +36,7 @@ else
     'wsi_monitor_win32.cpp',
     'wsi_window_win32.cpp',
     'wsi_platform_win32.cpp',
+    'cxa_globals_win32.cpp',
   ])
 endif
 

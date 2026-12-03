@@ -1,4 +1,7 @@
+// Changed for Paneport on 2026-12-03: keeps the latest GPU end time without a thread_local variable.
 #pragma once
+
+#include <atomic>
 
 #include "Metal.hpp"
 #include "rc/util_rc_ptr.hpp"
@@ -277,12 +280,15 @@ public:
     There is no implicit relationship between `gpuEndTime` and order of commit, but we still want a later issued query
     to return a timestamp greater or equal to previous ones, so check and use maximum.
 
-    `thread_local` makes sense because this destructor is only called on 1. finishing thread 2. (abnormal) device
-    destruction
+    One value for the process keeps that order for every thread. A `thread_local` one, as upstream has here, would
+    need a TLS directory, which native ARM64 modules must not have on iOS.
     */
-    thread_local uint64_t latest_ts_on_finish_thread = 0;
-    latest_ts_on_finish_thread = std::max(cmdbuf_.gpuEndTime(), latest_ts_on_finish_thread);
-    std::fill(results.begin(), results.end(), latest_ts_on_finish_thread);
+    static std::atomic<uint64_t> latest_ts = 0;
+    const uint64_t end_time = cmdbuf_.gpuEndTime();
+    uint64_t latest = latest_ts.load(std::memory_order_relaxed);
+    while (latest < end_time && !latest_ts.compare_exchange_weak(latest, end_time, std::memory_order_relaxed))
+      ;
+    std::fill(results.begin(), results.end(), std::max(latest, end_time));
     for (const auto &[query, sample_index] : queries_) {
       query->issue(results[sample_index]);
     }
