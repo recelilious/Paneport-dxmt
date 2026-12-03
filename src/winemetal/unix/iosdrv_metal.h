@@ -11,8 +11,12 @@
 #pragma once
 
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #define IOSDRV_METAL_VERSION 1
 
@@ -40,4 +44,26 @@ iosdrv_metal(void) {
   if (!functions && (functions = dlsym(RTLD_DEFAULT, "iosdrv_metal_functions")) && functions->version != IOSDRV_METAL_VERSION)
     functions = NULL;
   return cached = functions;
+}
+
+/* Says why no display driver can make a view, which a swapchain only reports as an error. */
+static inline void
+iosdrv_metal_log_missing(void) {
+  const struct iosdrv_metal_functions *functions = dlsym(RTLD_DEFAULT, "iosdrv_metal_functions");
+  const char *image = "no image of wineios.drv is loaded";
+  bool exported = false;
+  for (uint32_t index = 0; index < _dyld_image_count(); index++) {
+    const char *name = _dyld_get_image_name(index);
+    if (!name || !strstr(name, "wineios"))
+      continue;
+    void *handle = dlopen(name, RTLD_NOW | RTLD_NOLOAD);
+    image = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
+    exported = handle && dlsym(handle, "iosdrv_metal_functions");
+    if (handle)
+      dlclose(handle);
+  }
+  fprintf(
+      stderr, "[winemetal] no Metal functions of a display driver: found in the process %d, version %u, image %s, exported by it %d\n",
+      functions != NULL, functions ? functions->version : 0, image, exported
+  );
 }

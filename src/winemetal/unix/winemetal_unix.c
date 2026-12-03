@@ -1757,6 +1757,8 @@ _CreateMetalViewFromHWND(void *obj) {
   if (driver) {
     params->ret_view = (obj_handle_t)driver->create_view((void *)params->hwnd);
     params->ret_layer = params->ret_view;
+    if (!params->ret_view)
+      NSLog(@"[winemetal] wineios.drv made no view for window %#llx", params->hwnd);
     return STATUS_SUCCESS;
   }
 
@@ -1788,6 +1790,8 @@ _CreateMetalViewFromHWND(void *obj) {
       params->ret_layer = (obj_handle_t)pfn_macdrv_view_get_metal_layer(view);
     }
     pfn_release_win_data(win_data);
+  } else {
+    iosdrv_metal_log_missing();
   }
 
   return STATUS_SUCCESS;

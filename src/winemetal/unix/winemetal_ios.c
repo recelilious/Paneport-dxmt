@@ -51,6 +51,8 @@ _CreateMetalViewFromHWND(void *obj) {
   struct unixcall_create_metal_view_from_hwnd *params = obj;
   const struct iosdrv_metal_functions *driver = iosdrv_metal();
   params->ret_view = driver ? (obj_handle_t)driver->create_view((void *)params->hwnd) : 0;
+  if (!driver)
+    iosdrv_metal_log_missing();
   params->ret_layer = params->ret_view;
   return STATUS_SUCCESS;
 }
