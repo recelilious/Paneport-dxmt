@@ -6,7 +6,9 @@
 /* The exception state of each thread, which the C++ ABI names __cxa_eh_globals. libc++abi's own
  * version keeps it in a thread_local variable. Native ARM64 code reaches one through x18, which
  * iOS zeroes, so this version keeps it in a fiber-local slot instead. The linker takes it because
- * this archive comes before libc++abi. */
+ * this archive comes before libc++abi. The slot is freed when the module is unloaded, so that its
+ * callback, which lives in the module, never outlives it, and the calls leave the thread's last
+ * error as they found it. */
 
 #include <cstdlib>
 #include <windows.h>
@@ -24,9 +26,10 @@ free_globals(void *globals) {
   std::free(globals);
 }
 
+volatile LONG slot = static_cast<LONG>(FLS_OUT_OF_INDEXES);
+
 DWORD
 globals_slot() {
-  static volatile LONG slot = static_cast<LONG>(FLS_OUT_OF_INDEXES);
   LONG current = InterlockedCompareExchange(&slot, 0, 0);
   if (static_cast<DWORD>(current) == FLS_OUT_OF_INDEXES) {
     const DWORD created = FlsAlloc(free_globals);
@@ -40,20 +43,41 @@ globals_slot() {
   return static_cast<DWORD>(current);
 }
 
+/* FlsGetValue sets the last error, which an exception must not change. */
+void *
+current_globals(DWORD index) {
+  const DWORD error = GetLastError();
+  void *globals = FlsGetValue(index);
+  SetLastError(error);
+  return globals;
+}
+
+/* Its destructor runs at DLL_PROCESS_DETACH, from the module's table of exit functions. FlsFree
+ * calls free_globals for each fiber's state. */
+struct SlotOwner {
+  ~SlotOwner() {
+    const LONG current = InterlockedExchange(&slot, static_cast<LONG>(FLS_OUT_OF_INDEXES));
+    if (static_cast<DWORD>(current) != FLS_OUT_OF_INDEXES)
+      FlsFree(static_cast<DWORD>(current));
+  }
+};
+
+SlotOwner slot_owner;
+
 } // namespace
 
 extern "C" void *
 __cxa_get_globals_fast() {
-  return FlsGetValue(globals_slot());
+  return current_globals(globals_slot());
 }
 
 extern "C" void *
 __cxa_get_globals() {
-  const DWORD slot = globals_slot();
-  void *globals = FlsGetValue(slot);
+  const DWORD index = globals_slot();
+  void *globals = current_globals(index);
   if (!globals) {
     globals = std::calloc(1, sizeof(EhGlobals));
-    if (!globals || !FlsSetValue(slot, globals))
+    if (!globals || !FlsSetValue(index, globals))
       std::abort();
   }
   return globals;

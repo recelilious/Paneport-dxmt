@@ -36,14 +36,21 @@ struct iosdrv_metal_functions {
   void (*present_drawable)(void *command_buffer, void *drawable, double minimum_duration);
 };
 
-/* NULL in a session with another display driver. The driver is loaded before the first window. */
+/* NULL in a session with another display driver. The driver is loaded before the first window,
+ * and so before the first call, which alone looks the table up: a present of another driver asks
+ * on every frame. Threads that race here find the same answer. */
 static inline const struct iosdrv_metal_functions *
 iosdrv_metal(void) {
   static const struct iosdrv_metal_functions *cached;
-  const struct iosdrv_metal_functions *functions = cached;
-  if (!functions && (functions = dlsym(RTLD_DEFAULT, "iosdrv_metal_functions")) && functions->version != IOSDRV_METAL_VERSION)
+  static volatile bool looked_up;
+  if (looked_up)
+    return cached;
+  const struct iosdrv_metal_functions *functions = dlsym(RTLD_DEFAULT, "iosdrv_metal_functions");
+  if (functions && functions->version != IOSDRV_METAL_VERSION)
     functions = NULL;
-  return cached = functions;
+  cached = functions;
+  __atomic_store_n(&looked_up, true, __ATOMIC_RELEASE);
+  return functions;
 }
 
 /* Says why no display driver can make a view, which a swapchain only reports as an error. */
