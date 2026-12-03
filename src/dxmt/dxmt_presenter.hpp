@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-03: presents into no drawable when the layer gives none.
 #pragma once
 #include "Metal.hpp"
 #include "dxmt_command.hpp"
@@ -90,6 +91,7 @@ private:
   uint64_t gamma_version_ = 0;
   std::array<float, DXMT_GAMMA_CP_COUNT * 4> gamma_lut_rgba_;
   WMT::Reference<WMT::Texture> gamma_lut_texture_;
+  WMT::Reference<WMT::Texture> offscreen_; // in place of a drawable that the layer did not give
   WMT::Reference<WMT::RenderPipelineState> present_blit_;
   WMT::Reference<WMT::RenderPipelineState> present_scale_;
   std::atomic_flag pso_valid = 0;

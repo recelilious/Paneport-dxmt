@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
+// Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
 #include <stdatomic.h>
 #include <dlfcn.h>
 #include <TargetConditionals.h>
@@ -22,6 +23,7 @@
 #include "../winemetal_thunks.h"
 #include "../airconv_thunks.h"
 #include "dxmt_command.h"
+#include "iosdrv_metal.h"
 
 typedef int NTSTATUS;
 #define STATUS_SUCCESS 0
@@ -1329,13 +1331,22 @@ _MTLBuffer_didModifyRange(void *obj) {
 static NTSTATUS
 _MTLCommandBuffer_presentDrawable(void *obj) {
   struct unixcall_generic_obj_obj_noret *params = obj;
-  [(id<MTLCommandBuffer>)params->handle presentDrawable:(id<MTLDrawable>)params->arg];
+  const struct iosdrv_metal_functions *driver = iosdrv_metal();
+  if (driver)
+    driver->present_drawable((void *)params->handle, (void *)params->arg, 0.0);
+  else
+    [(id<MTLCommandBuffer>)params->handle presentDrawable:(id<MTLDrawable>)params->arg];
   return STATUS_SUCCESS;
 }
 
 static NTSTATUS
 _MTLCommandBuffer_presentDrawableAfterMinimumDuration(void *obj) {
   struct unixcall_generic_obj_obj_double_noret *params = obj;
+  const struct iosdrv_metal_functions *driver = iosdrv_metal();
+  if (driver) {
+    driver->present_drawable((void *)params->handle, (void *)params->arg0, params->arg1);
+    return STATUS_SUCCESS;
+  }
   [(id<MTLCommandBuffer>)params->handle presentDrawable:(id<MTLDrawable>)params->arg0
                                    afterMinimumDuration:params->arg1];
   return STATUS_SUCCESS;
@@ -1632,7 +1643,11 @@ _MetalDrawable_texture(void *obj) {
 static NTSTATUS
 _MetalLayer_nextDrawable(void *obj) {
   struct unixcall_generic_obj_obj_ret *params = obj;
-  params->ret = (obj_handle_t)[(CAMetalLayer *)params->handle nextDrawable];
+  const struct iosdrv_metal_functions *driver = iosdrv_metal();
+  if (driver)
+    params->ret = (obj_handle_t)driver->next_drawable((void *)params->handle);
+  else
+    params->ret = (obj_handle_t)[(CAMetalLayer *)params->handle nextDrawable];
   return STATUS_SUCCESS;
 }
 
@@ -1655,6 +1670,14 @@ _MetalLayer_setProps(void *obj) {
   struct unixcall_generic_obj_constptr_noret *params = obj;
   CAMetalLayer *layer = (CAMetalLayer *)params->handle;
   const struct WMTLayerProps *props = params->arg.ptr;
+  const struct iosdrv_metal_functions *driver = iosdrv_metal();
+  if (driver) {
+    /* The host's main thread may wait for the driver, so nothing here waits for that thread. */
+    driver->set_properties((void *)params->handle, (void *)props->device,
+                           (unsigned long)to_metal_pixel_format(props->pixel_format), props->drawable_width,
+                           props->drawable_height);
+    return STATUS_SUCCESS;
+  }
   execute_on_main(^{
     layer.device = (id<MTLDevice>)props->device;
     layer.opaque = props->opaque;
@@ -1674,6 +1697,13 @@ _MetalLayer_getProps(void *obj) {
   struct unixcall_generic_obj_ptr_noret *params = obj;
   CAMetalLayer *layer = (CAMetalLayer *)params->handle;
   struct WMTLayerProps *props = params->arg.ptr;
+  if (iosdrv_metal()) {
+    /* The driver takes every property from set_properties, and the app sets the layer's scale. */
+    *props = (struct WMTLayerProps){
+        .contents_scale = 1.0, .opaque = true, .display_sync_enabled = true, .pixel_format = WMTPixelFormatBGRA8Unorm
+    };
+    return STATUS_SUCCESS;
+  }
   props->device = (obj_handle_t)layer.device;
   props->opaque = layer.opaque;
   props->framebuffer_only = layer.framebufferOnly;
@@ -1723,6 +1753,13 @@ static NTSTATUS
 _CreateMetalViewFromHWND(void *obj) {
   struct unixcall_create_metal_view_from_hwnd *params = obj;
 
+  const struct iosdrv_metal_functions *driver = iosdrv_metal();
+  if (driver) {
+    params->ret_view = (obj_handle_t)driver->create_view((void *)params->hwnd);
+    params->ret_layer = params->ret_view;
+    return STATUS_SUCCESS;
+  }
+
   struct macdrv_win_data *(*pfn_get_win_data)(HWND hwnd) = NULL;
   void (*pfn_release_win_data)(struct macdrv_win_data *data) = NULL;
   macdrv_metal_view (*pfn_macdrv_view_create_metal_view)(macdrv_view v, macdrv_metal_device d) = NULL;
@@ -1759,6 +1796,12 @@ _CreateMetalViewFromHWND(void *obj) {
 static NTSTATUS
 _ReleaseMetalView(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
+
+  const struct iosdrv_metal_functions *driver = iosdrv_metal();
+  if (driver) {
+    driver->release_view((void *)params->handle);
+    return STATUS_SUCCESS;
+  }
 
   void (*pfn_macdrv_view_release_metal_view)(macdrv_metal_view v) = NULL;
 
@@ -2314,6 +2357,13 @@ _MetalLayer_setColorSpace(void *obj) {
   CGColorSpaceRef ref = CGColorSpaceCreateWithName(name);
   if (!ref)
     return STATUS_SUCCESS;
+  const struct iosdrv_metal_functions *driver = iosdrv_metal();
+  if (driver) {
+    driver->set_colorspace((void *)params->handle, (void *)ref);
+    CGColorSpaceRelease(ref);
+    params->ret = true;
+    return STATUS_SUCCESS;
+  }
   execute_on_main(^{
     layer.colorspace = ref;
     layer.wantsExtendedDynamicRangeContent = WMT_COLORSPACE_IS_HDR(colorspace);
@@ -2465,6 +2515,9 @@ _MetalLayer_getEDRValue(void *obj) {
   value->maximum_edr_color_component_value = 1.0;
   value->maximum_potential_edr_color_component_value = 1.0;
 
+  if (iosdrv_metal())
+    return STATUS_SUCCESS;
+
   if (![layer.delegate isKindOfClass:NSView.class])
     return STATUS_SUCCESS;
 
@@ -2545,6 +2598,11 @@ _WMTQueryDisplaySettingForLayer(void *obj) {
 
   @autoreleasepool {
   params->version = 0;
+  if (iosdrv_metal()) {
+    params->edr_value.maximum_edr_color_component_value = 1.0;
+    params->edr_value.maximum_potential_edr_color_component_value = 1.0;
+    return STATUS_SUCCESS;
+  }
   if (![layer.delegate isKindOfClass:NSView.class])
     return STATUS_SUCCESS;
 

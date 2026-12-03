@@ -11,6 +11,7 @@
 #include <stdint.h>
 #define WINEMETAL_API
 #include "../winemetal_thunks.h"
+#include "iosdrv_metal.h"
 #include "winemetal_ios.h"
 
 #define STATUS_SUCCESS 0
@@ -44,17 +45,22 @@ _DeveloperHUDProperties_remove(void *obj) {
   return STATUS_SUCCESS;
 }
 
-/* S5.2.2 connects this to the client surface of the iOS display driver. */
+/* A view of the display driver is its own layer, to which only this module's functions are applied. */
 NTSTATUS
 _CreateMetalViewFromHWND(void *obj) {
   struct unixcall_create_metal_view_from_hwnd *params = obj;
-  params->ret_view = 0;
-  params->ret_layer = 0;
+  const struct iosdrv_metal_functions *driver = iosdrv_metal();
+  params->ret_view = driver ? (obj_handle_t)driver->create_view((void *)params->hwnd) : 0;
+  params->ret_layer = params->ret_view;
   return STATUS_SUCCESS;
 }
 
 NTSTATUS
 _ReleaseMetalView(void *obj) {
+  struct unixcall_generic_obj_noret *params = obj;
+  const struct iosdrv_metal_functions *driver = iosdrv_metal();
+  if (driver)
+    driver->release_view((void *)params->handle);
   return STATUS_SUCCESS;
 }
 

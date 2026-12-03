@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-03: presents into no drawable when the layer gives none.
 
 #include <algorithm>
 #include "Metal.hpp"
@@ -157,6 +158,33 @@ Presenter::encodeCommands(
     std::function<void(WMT::RenderCommandEncoder)> &&update_fences
 ) {
   auto drawable = layer_.nextDrawable();
+  if (!drawable) {
+    // The display is gone or another window has it. An empty pass keeps the fences in order.
+    if (!offscreen_) {
+      WMTTextureInfo texture_info;
+      texture_info.type = WMTTextureType2D;
+      texture_info.pixel_format = WMTPixelFormatBGRA8Unorm;
+      texture_info.usage = WMTTextureUsageRenderTarget;
+      texture_info.options = WMTResourceStorageModePrivate;
+      texture_info.width = 1;
+      texture_info.height = 1;
+      texture_info.depth = 1;
+      texture_info.mipmap_level_count = 1;
+      texture_info.sample_count = 1;
+      texture_info.array_length = 1;
+      offscreen_ = device_.newTexture(texture_info);
+    }
+    WMTRenderPassInfo info;
+    WMT::InitializeRenderPassInfo(info);
+    info.colors[0].load_action = WMTLoadActionDontCare;
+    info.colors[0].store_action = WMTStoreActionDontCare;
+    info.colors[0].texture = offscreen_;
+    auto encoder = cmdbuf.renderCommandEncoder(info);
+    wait_fences(encoder);
+    update_fences(encoder);
+    encoder.endEncoding();
+    return drawable;
+  }
 
   WMTRenderPassInfo info;
   WMT::InitializeRenderPassInfo(info);
