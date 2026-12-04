@@ -42,8 +42,8 @@ struct iosdrv_metal_functions {
 static inline const struct iosdrv_metal_functions *
 iosdrv_metal(void) {
   static const struct iosdrv_metal_functions *cached;
-  static volatile bool looked_up;
-  if (looked_up)
+  static bool looked_up;
+  if (__atomic_load_n(&looked_up, __ATOMIC_ACQUIRE))
     return cached;
   const struct iosdrv_metal_functions *functions = dlsym(RTLD_DEFAULT, "iosdrv_metal_functions");
   if (functions && functions->version != IOSDRV_METAL_VERSION)
