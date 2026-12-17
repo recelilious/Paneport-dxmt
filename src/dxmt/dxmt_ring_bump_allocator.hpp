@@ -1,9 +1,11 @@
+// Changed for Paneport on 2026-12-17: the ring's mapped blocks are page-aligned.
 #pragma once
 
 #include "Metal.hpp"
 #include "log/log.hpp"
 #include "thread.hpp"
 #include "util_math.hpp"
+#include "wsi_platform.hpp"
 #include <mutex>
 #include <queue>
 
@@ -97,7 +99,7 @@ public:
 
     ~Block() {
       if (mapped_address) {
-        free(mapped_address);
+        wsi::aligned_free(mapped_address);
         mapped_address = nullptr;
       }
     };
@@ -116,7 +118,7 @@ public:
   Block
   allocate(size_t block_size) {
     Block block{};
-    block.mapped_address = placed_buffer_ ? malloc(block_size) : nullptr;
+    block.mapped_address = placed_buffer_ ? wsi::aligned_malloc(block_size, DXMT_PAGE_SIZE) : nullptr;
     WMTBufferInfo info;
     info.options = buffer_info_;
     info.memory.set(block.mapped_address);
