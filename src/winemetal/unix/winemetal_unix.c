@@ -1,7 +1,7 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
-// Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C exceptions of every unix call.
+// Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C and C++ exceptions of every unix call.
 #include <stdatomic.h>
 #include <dlfcn.h>
 #include <TargetConditionals.h>
@@ -3491,14 +3491,16 @@ NTSTATUS _WMTSetMetalShaderCachePath(void *obj);
   CALL(_MTLDevice_newInternalLibrary)
 
 /*
- * An Objective-C exception must not leave a unix call. Nothing above the call catches it, so
- * it would end in the handler that the process has for uncaught exceptions, and in Paneport
- * that handler runs managed code on a thread that is on Wine's stack, which kills the app. It
- * is caught in a frame of the same unix call instead, so only frames of that call are unwound.
- * Nothing is released here: what the call had made so far leaks, and the caller must not use
- * what the call was to return. An exception on another thread, in a block that a call hands to
- * the main thread or to a queue, does not come through here. The function is not inlined, so
- * that the calls share its one handler.
+ * An exception must not leave a unix call. Nothing above the call catches it, so it would end
+ * in the handler that the process has for uncaught exceptions, and in Paneport that handler
+ * runs managed code on a thread that is on Wine's stack, which kills the app. It is caught in
+ * a frame of the same unix call instead, so only frames of that call are unwound. The last
+ * clause is for what is not an Objective-C object: the shader converter behind the SM50 calls
+ * is C++, and a C++ exception goes through the same unwinder. Nothing is released here: what
+ * the call had made so far leaks, and the caller must not use what the call was to return. An
+ * exception on another thread, in a block that a call hands to the main thread or to a queue,
+ * does not come through here. The function is not inlined, so that the calls share its one
+ * handler.
  */
 __attribute__((noinline)) static NTSTATUS
 guarded_unix_call(NTSTATUS (*call)(void *), const char *name, void *args) {
@@ -3512,6 +3514,8 @@ guarded_unix_call(NTSTATUS (*call)(void *), const char *name, void *args) {
     );
   } @catch (id thrown) {
     fprintf(stderr, "[winemetal] %s raised an object that is not an NSException\n", name);
+  } @catch (...) {
+    fprintf(stderr, "[winemetal] %s raised an exception that is not an Objective-C object\n", name);
   }
   return STATUS_UNSUCCESSFUL;
 }
