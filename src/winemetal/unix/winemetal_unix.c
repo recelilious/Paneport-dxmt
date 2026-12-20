@@ -1,7 +1,7 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
-// Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them.
+// Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C exceptions of every unix call.
 #include <stdatomic.h>
 #include <dlfcn.h>
 #include <TargetConditionals.h>
@@ -54,14 +54,14 @@ execute_on_main(dispatch_block_t block) {
 }
 
 static NTSTATUS
-_NSObject_retain(NSObject **obj) {
-  [*obj retain];
+_NSObject_retain(void *obj) {
+  [*(NSObject **)obj retain];
   return STATUS_SUCCESS;
 }
 
 static NTSTATUS
-_NSObject_release(NSObject **obj) {
-  [*obj release];
+_NSObject_release(void *obj) {
+  [*(NSObject **)obj release];
   return STATUS_SUCCESS;
 }
 
@@ -3334,304 +3334,206 @@ NTSTATUS _CacheWriter_alloc_init(void *obj);
 NTSTATUS _CacheWriter_set(void *obj);
 NTSTATUS _WMTSetMetalShaderCachePath(void *obj);
 
-const void *__wine_unix_call_funcs[] = {
-    &_NSObject_retain,
-    &_NSObject_release,
-    &_NSArray_object,
-    &_NSArray_count,
-    &_MTLCopyAllDevices,
-    &_MTLDevice_recommendedMaxWorkingSetSize,
-    &_MTLDevice_currentAllocatedSize,
-    &_MTLDevice_name,
-    &_NSString_getCString,
-    &_MTLDevice_newCommandQueue,
-    &_NSAutoreleasePool_alloc_init,
-    &_MTLCommandQueue_commandBuffer,
-    &_MTLCommandBuffer_commit,
-    &_MTLCommandBuffer_waitUntilCompleted,
-    &_MTLCommandBuffer_status,
-    &_MTLDevice_newSharedEvent,
-    &_MTLSharedEvent_signaledValue,
-    &_MTLCommandBuffer_encodeSignalEvent,
-    &_MTLDevice_newBuffer,
-    &_MTLDevice_newSamplerState,
-    &_MTLDevice_newDepthStencilState,
-    &_MTLDevice_newTexture,
-    &_MTLBuffer_newTexture,
-    &_MTLTexture_newTextureView,
-    &_MTLDevice_minimumLinearTextureAlignmentForPixelFormat,
-    &_MTLDevice_newLibrary,
-    &_MTLLibrary_newFunction,
-    &_NSString_lengthOfBytesUsingEncoding,
-    &_NSObject_description,
-    &_MTLDevice_newComputePipelineState,
-    &_MTLCommandBuffer_blitCommandEncoder,
-    &_MTLCommandBuffer_computeCommandEncoder,
-    &_MTLCommandBuffer_renderCommandEncoder,
-    &_MTLCommandEncoder_endEncoding,
-    &_MTLDevice_newRenderPipelineState,
-    &_MTLDevice_newMeshRenderPipelineState,
-    &_MTLBlitCommandEncoder_encodeCommands,
-    &_MTLComputeCommandEncoder_encodeCommands,
-    &_MTLRenderCommandEncoder_encodeCommands,
-    &_MTLTexture_pixelFormat,
-    &_MTLTexture_width,
-    &_MTLTexture_height,
-    &_MTLTexture_depth,
-    &_MTLTexture_arrayLength,
-    &_MTLTexture_mipmapLevelCount,
-    &_MTLTexture_replaceRegion,
-    &_MTLBuffer_didModifyRange,
-    &_MTLCommandBuffer_presentDrawable,
-    &_MTLCommandBuffer_presentDrawableAfterMinimumDuration,
-    &_MTLDevice_supportsFamily,
-    &_MTLDevice_supportsBCTextureCompression,
-    &_MTLDevice_supportsTextureSampleCount,
-    &_MTLDevice_hasUnifiedMemory,
-    &_MTLCaptureManager_sharedCaptureManager,
-    &_MTLCaptureManager_startCapture,
-    &_MTLCaptureManager_stopCapture,
-    &_MTLDevice_newTemporalScaler,
-    &_MTLDevice_newSpatialScaler,
-    &_MTLCommandBuffer_encodeTemporalScale,
-    &_MTLCommandBuffer_encodeSpatialScale,
-    &_NSString_string,
-    &_NSString_alloc_init,
-    &_DeveloperHUDProperties_instance,
-    &_DeveloperHUDProperties_addLabel,
-    &_DeveloperHUDProperties_updateLabel,
-    &_DeveloperHUDProperties_remove,
-    &_MetalDrawable_texture,
-    &_MetalLayer_nextDrawable,
-    &_MTLDevice_supportsFXSpatialScaler,
-    &_MTLDevice_supportsFXTemporalScaler,
-    &_MetalLayer_setProps,
-    &_MetalLayer_getProps,
-    &_CreateMetalViewFromHWND,
-    &_ReleaseMetalView,
-    &thunk_SM50Initialize,
-    &thunk_SM50Destroy,
-    &thunk_SM50Compile,
-    &thunk_SM50GetCompiledBitcode,
-    &thunk_SM50DestroyBitcode,
-    &thunk_SM50GetErrorMessage,
-    &thunk_SM50FreeError,
-    &thunk_SM50CompileGeometryPipelineVertex,
-    &thunk_SM50CompileGeometryPipelineGeometry,
-    NULL,
-    &thunk_SM50CompileTessellationPipelineHull,
-    &thunk_SM50CompileTessellationPipelineDomain,
-    &_MTLCommandEncoder_setLabel,
-    &_MTLDevice_setShouldMaximizeConcurrentCompilation,
-    &thunk_SM50GetArgumentsInfo,
-    &_MTLCommandBuffer_error,
-    &_MTLCommandBuffer_logs,
-    &_MTLLogContainer_enumerate,
-    &_CGColorSpace_checkColorSpaceSupported,
-    &_MetalLayer_setColorSpace,
-    &_WMTGetPrimaryDisplayId,
-    &_WMTGetSecondaryDisplayId,
-    &_WMTGetDisplayDescription,
-    &_MetalLayer_getEDRValue,
-    &_MTLLibrary_newFunctionWithConstants,
-    &_WMTQueryDisplaySetting,
-    &_WMTUpdateDisplaySetting,
-    &_WMTQueryDisplaySettingForLayer,
-    &_MTLCommandBuffer_encodeWaitForEvent,
-    &_MTLSharedEvent_signalValue,
-    &_MTLSharedEvent_setWin32EventAtValue,
-    &_MTLDevice_newFence,
-    &_MTLDevice_newEvent,
-    &_MTLBuffer_updateContents,
-    &_SharedEventListener_create,
-    &_SharedEventListener_start,
-    &_SharedEventListener_destroy,
-    &_WMTGetOSVersion,
-    &_MTLDevice_newBinaryArchive,
-    &_MTLBinaryArchive_serialize,
-    &_DispatchData_alloc_init,
-    &_CacheReader_alloc_init,
-    &_CacheReader_get,
-    &_CacheWriter_alloc_init,
-    &_CacheWriter_set,
-    &_WMTSetMetalShaderCachePath,
-    &_MTLDevice_newSharedTexture,
-    &_WMTBootstrapRegister,
-    &_WMTBootstrapLookUp,
-    &_MTLSharedEvent_createMachPort,
-    &_MTLDevice_newSharedEventWithMachPort,
-    &_MTLDevice_registryID,
-    &_MTLSharedEvent_waitUntilSignaledValue,
-    &_MTLCounterSampleBuffer_newTimestampBuffer,
-    &_MTLCounterSampleBuffer_resolveCounterRange,
-    &_MTLCommandBuffer_blitCommandEncoderWithSampleBuffers,
-    &_MTLCommandBuffer_property,
-    &_MTLDevice_newTileRenderPipelineState,
-    &_MTLDevice_newResidencySet,
-    &_MTLResidencySet_addAllocations,
-    &_MTLResidencySet_removeAllocations,
-    &_MTLResidencySet_removeAllAllocations,
-    &_MTLResidencySet_commit,
-    &_MTLCommandQueue_addResidencySet,
-    &_MTLDevice_newHeap,
-    &_MTLDevice_heapBufferSizeAndAlign,
-    &_MTLDevice_heapTextureSizeAndAlign,
-    &_MTLHeap_newBuffer,
-    &_MTLHeap_newTexture,
-    &_MTLDevice_newIndirectCommandBuffer,
-    &_MTLDevice_newLibraryWithSource,
-    &_MTLTexture_getBytes,
-    &_MTLDevice_newInternalLibrary,
-};
+/*
+ * The unix calls in the order of their codes, which winemetal_thunks.c uses. Both tables below
+ * are made from this one list, and so is the guard of every call, so that a call cannot be added
+ * without its guard. CALL names a function that both tables hold. CALL32 names a function of
+ * the shader converter, whose 64-bit callers reach thunk_<name> and whose 32-bit callers reach
+ * thunk32_<name>. UNUSED is a code without a call.
+ */
+#define WINEMETAL_UNIX_CALLS(CALL, CALL32, UNUSED) \
+  CALL(_NSObject_retain) \
+  CALL(_NSObject_release) \
+  CALL(_NSArray_object) \
+  CALL(_NSArray_count) \
+  CALL(_MTLCopyAllDevices) \
+  CALL(_MTLDevice_recommendedMaxWorkingSetSize) \
+  CALL(_MTLDevice_currentAllocatedSize) \
+  CALL(_MTLDevice_name) \
+  CALL(_NSString_getCString) \
+  CALL(_MTLDevice_newCommandQueue) \
+  CALL(_NSAutoreleasePool_alloc_init) \
+  CALL(_MTLCommandQueue_commandBuffer) \
+  CALL(_MTLCommandBuffer_commit) \
+  CALL(_MTLCommandBuffer_waitUntilCompleted) \
+  CALL(_MTLCommandBuffer_status) \
+  CALL(_MTLDevice_newSharedEvent) \
+  CALL(_MTLSharedEvent_signaledValue) \
+  CALL(_MTLCommandBuffer_encodeSignalEvent) \
+  CALL(_MTLDevice_newBuffer) \
+  CALL(_MTLDevice_newSamplerState) \
+  CALL(_MTLDevice_newDepthStencilState) \
+  CALL(_MTLDevice_newTexture) \
+  CALL(_MTLBuffer_newTexture) \
+  CALL(_MTLTexture_newTextureView) \
+  CALL(_MTLDevice_minimumLinearTextureAlignmentForPixelFormat) \
+  CALL(_MTLDevice_newLibrary) \
+  CALL(_MTLLibrary_newFunction) \
+  CALL(_NSString_lengthOfBytesUsingEncoding) \
+  CALL(_NSObject_description) \
+  CALL(_MTLDevice_newComputePipelineState) \
+  CALL(_MTLCommandBuffer_blitCommandEncoder) \
+  CALL(_MTLCommandBuffer_computeCommandEncoder) \
+  CALL(_MTLCommandBuffer_renderCommandEncoder) \
+  CALL(_MTLCommandEncoder_endEncoding) \
+  CALL(_MTLDevice_newRenderPipelineState) \
+  CALL(_MTLDevice_newMeshRenderPipelineState) \
+  CALL(_MTLBlitCommandEncoder_encodeCommands) \
+  CALL(_MTLComputeCommandEncoder_encodeCommands) \
+  CALL(_MTLRenderCommandEncoder_encodeCommands) \
+  CALL(_MTLTexture_pixelFormat) \
+  CALL(_MTLTexture_width) \
+  CALL(_MTLTexture_height) \
+  CALL(_MTLTexture_depth) \
+  CALL(_MTLTexture_arrayLength) \
+  CALL(_MTLTexture_mipmapLevelCount) \
+  CALL(_MTLTexture_replaceRegion) \
+  CALL(_MTLBuffer_didModifyRange) \
+  CALL(_MTLCommandBuffer_presentDrawable) \
+  CALL(_MTLCommandBuffer_presentDrawableAfterMinimumDuration) \
+  CALL(_MTLDevice_supportsFamily) \
+  CALL(_MTLDevice_supportsBCTextureCompression) \
+  CALL(_MTLDevice_supportsTextureSampleCount) \
+  CALL(_MTLDevice_hasUnifiedMemory) \
+  CALL(_MTLCaptureManager_sharedCaptureManager) \
+  CALL(_MTLCaptureManager_startCapture) \
+  CALL(_MTLCaptureManager_stopCapture) \
+  CALL(_MTLDevice_newTemporalScaler) \
+  CALL(_MTLDevice_newSpatialScaler) \
+  CALL(_MTLCommandBuffer_encodeTemporalScale) \
+  CALL(_MTLCommandBuffer_encodeSpatialScale) \
+  CALL(_NSString_string) \
+  CALL(_NSString_alloc_init) \
+  CALL(_DeveloperHUDProperties_instance) \
+  CALL(_DeveloperHUDProperties_addLabel) \
+  CALL(_DeveloperHUDProperties_updateLabel) \
+  CALL(_DeveloperHUDProperties_remove) \
+  CALL(_MetalDrawable_texture) \
+  CALL(_MetalLayer_nextDrawable) \
+  CALL(_MTLDevice_supportsFXSpatialScaler) \
+  CALL(_MTLDevice_supportsFXTemporalScaler) \
+  CALL(_MetalLayer_setProps) \
+  CALL(_MetalLayer_getProps) \
+  CALL(_CreateMetalViewFromHWND) \
+  CALL(_ReleaseMetalView) \
+  CALL32(SM50Initialize) \
+  CALL(thunk_SM50Destroy) \
+  CALL32(SM50Compile) \
+  CALL32(SM50GetCompiledBitcode) \
+  CALL(thunk_SM50DestroyBitcode) \
+  CALL32(SM50GetErrorMessage) \
+  CALL(thunk_SM50FreeError) \
+  CALL32(SM50CompileGeometryPipelineVertex) \
+  CALL32(SM50CompileGeometryPipelineGeometry) \
+  UNUSED \
+  CALL32(SM50CompileTessellationPipelineHull) \
+  CALL32(SM50CompileTessellationPipelineDomain) \
+  CALL(_MTLCommandEncoder_setLabel) \
+  CALL(_MTLDevice_setShouldMaximizeConcurrentCompilation) \
+  CALL32(SM50GetArgumentsInfo) \
+  CALL(_MTLCommandBuffer_error) \
+  CALL(_MTLCommandBuffer_logs) \
+  CALL(_MTLLogContainer_enumerate) \
+  CALL(_CGColorSpace_checkColorSpaceSupported) \
+  CALL(_MetalLayer_setColorSpace) \
+  CALL(_WMTGetPrimaryDisplayId) \
+  CALL(_WMTGetSecondaryDisplayId) \
+  CALL(_WMTGetDisplayDescription) \
+  CALL(_MetalLayer_getEDRValue) \
+  CALL(_MTLLibrary_newFunctionWithConstants) \
+  CALL(_WMTQueryDisplaySetting) \
+  CALL(_WMTUpdateDisplaySetting) \
+  CALL(_WMTQueryDisplaySettingForLayer) \
+  CALL(_MTLCommandBuffer_encodeWaitForEvent) \
+  CALL(_MTLSharedEvent_signalValue) \
+  CALL(_MTLSharedEvent_setWin32EventAtValue) \
+  CALL(_MTLDevice_newFence) \
+  CALL(_MTLDevice_newEvent) \
+  CALL(_MTLBuffer_updateContents) \
+  CALL(_SharedEventListener_create) \
+  CALL(_SharedEventListener_start) \
+  CALL(_SharedEventListener_destroy) \
+  CALL(_WMTGetOSVersion) \
+  CALL(_MTLDevice_newBinaryArchive) \
+  CALL(_MTLBinaryArchive_serialize) \
+  CALL(_DispatchData_alloc_init) \
+  CALL(_CacheReader_alloc_init) \
+  CALL(_CacheReader_get) \
+  CALL(_CacheWriter_alloc_init) \
+  CALL(_CacheWriter_set) \
+  CALL(_WMTSetMetalShaderCachePath) \
+  CALL(_MTLDevice_newSharedTexture) \
+  CALL(_WMTBootstrapRegister) \
+  CALL(_WMTBootstrapLookUp) \
+  CALL(_MTLSharedEvent_createMachPort) \
+  CALL(_MTLDevice_newSharedEventWithMachPort) \
+  CALL(_MTLDevice_registryID) \
+  CALL(_MTLSharedEvent_waitUntilSignaledValue) \
+  CALL(_MTLCounterSampleBuffer_newTimestampBuffer) \
+  CALL(_MTLCounterSampleBuffer_resolveCounterRange) \
+  CALL(_MTLCommandBuffer_blitCommandEncoderWithSampleBuffers) \
+  CALL(_MTLCommandBuffer_property) \
+  CALL(_MTLDevice_newTileRenderPipelineState) \
+  CALL(_MTLDevice_newResidencySet) \
+  CALL(_MTLResidencySet_addAllocations) \
+  CALL(_MTLResidencySet_removeAllocations) \
+  CALL(_MTLResidencySet_removeAllAllocations) \
+  CALL(_MTLResidencySet_commit) \
+  CALL(_MTLCommandQueue_addResidencySet) \
+  CALL(_MTLDevice_newHeap) \
+  CALL(_MTLDevice_heapBufferSizeAndAlign) \
+  CALL(_MTLDevice_heapTextureSizeAndAlign) \
+  CALL(_MTLHeap_newBuffer) \
+  CALL(_MTLHeap_newTexture) \
+  CALL(_MTLDevice_newIndirectCommandBuffer) \
+  CALL(_MTLDevice_newLibraryWithSource) \
+  CALL(_MTLTexture_getBytes) \
+  CALL(_MTLDevice_newInternalLibrary)
+
+/*
+ * An Objective-C exception must not leave a unix call. Nothing above the call catches it, so
+ * it would end in the handler that the process has for uncaught exceptions, and in Paneport
+ * that handler runs managed code on a thread that is on Wine's stack, which kills the app. It
+ * is caught in a frame of the same unix call instead, so only frames of that call are unwound.
+ * Nothing is released here: what the call had made so far leaks, and the caller must not use
+ * what the call was to return. An exception on another thread, in a block that a call hands to
+ * the main thread or to a queue, does not come through here. The function is not inlined, so
+ * that the calls share its one handler.
+ */
+__attribute__((noinline)) static NTSTATUS
+guarded_unix_call(NTSTATUS (*call)(void *), const char *name, void *args) {
+  @try {
+    return call(args);
+  } @catch (NSException *exception) {
+    const char *reason = [[exception reason] UTF8String];
+    fprintf(
+        stderr, "[winemetal] %s raised the exception %s: %s\n", name, [[exception name] UTF8String],
+        reason ? reason : "no reason given"
+    );
+  } @catch (id thrown) {
+    fprintf(stderr, "[winemetal] %s raised an object that is not an NSException\n", name);
+  }
+  return STATUS_UNSUCCESSFUL;
+}
+
+#define GUARD(function)                                                                                                \
+  static NTSTATUS guarded_##function(void *args) { return guarded_unix_call(function, #function, args); }
+#ifndef DXMT_NATIVE
+#define GUARD_BOTH(name) GUARD(thunk_##name) GUARD(thunk32_##name)
+#else
+#define GUARD_BOTH(name) GUARD(thunk_##name)
+#endif
+#define GUARD_NOTHING
+
+WINEMETAL_UNIX_CALLS(GUARD, GUARD_BOTH, GUARD_NOTHING)
+
+#define ENTRY(function) &guarded_##function,
+#define ENTRY_NATIVE(name) &guarded_thunk_##name,
+#define ENTRY_WOW64(name) &guarded_thunk32_##name,
+#define ENTRY_UNUSED NULL,
+
+const void *__wine_unix_call_funcs[] = {WINEMETAL_UNIX_CALLS(ENTRY, ENTRY_NATIVE, ENTRY_UNUSED)};
 
 #ifndef DXMT_NATIVE
-const void *__wine_unix_call_wow64_funcs[] = {
-    &_NSObject_retain,
-    &_NSObject_release,
-    &_NSArray_object,
-    &_NSArray_count,
-    &_MTLCopyAllDevices,
-    &_MTLDevice_recommendedMaxWorkingSetSize,
-    &_MTLDevice_currentAllocatedSize,
-    &_MTLDevice_name,
-    &_NSString_getCString,
-    &_MTLDevice_newCommandQueue,
-    &_NSAutoreleasePool_alloc_init,
-    &_MTLCommandQueue_commandBuffer,
-    &_MTLCommandBuffer_commit,
-    &_MTLCommandBuffer_waitUntilCompleted,
-    &_MTLCommandBuffer_status,
-    &_MTLDevice_newSharedEvent,
-    &_MTLSharedEvent_signaledValue,
-    &_MTLCommandBuffer_encodeSignalEvent,
-    &_MTLDevice_newBuffer,
-    &_MTLDevice_newSamplerState,
-    &_MTLDevice_newDepthStencilState,
-    &_MTLDevice_newTexture,
-    &_MTLBuffer_newTexture,
-    &_MTLTexture_newTextureView,
-    &_MTLDevice_minimumLinearTextureAlignmentForPixelFormat,
-    &_MTLDevice_newLibrary,
-    &_MTLLibrary_newFunction,
-    &_NSString_lengthOfBytesUsingEncoding,
-    &_NSObject_description,
-    &_MTLDevice_newComputePipelineState,
-    &_MTLCommandBuffer_blitCommandEncoder,
-    &_MTLCommandBuffer_computeCommandEncoder,
-    &_MTLCommandBuffer_renderCommandEncoder,
-    &_MTLCommandEncoder_endEncoding,
-    &_MTLDevice_newRenderPipelineState,
-    &_MTLDevice_newMeshRenderPipelineState,
-    &_MTLBlitCommandEncoder_encodeCommands,
-    &_MTLComputeCommandEncoder_encodeCommands,
-    &_MTLRenderCommandEncoder_encodeCommands,
-    &_MTLTexture_pixelFormat,
-    &_MTLTexture_width,
-    &_MTLTexture_height,
-    &_MTLTexture_depth,
-    &_MTLTexture_arrayLength,
-    &_MTLTexture_mipmapLevelCount,
-    &_MTLTexture_replaceRegion,
-    &_MTLBuffer_didModifyRange,
-    &_MTLCommandBuffer_presentDrawable,
-    &_MTLCommandBuffer_presentDrawableAfterMinimumDuration,
-    &_MTLDevice_supportsFamily,
-    &_MTLDevice_supportsBCTextureCompression,
-    &_MTLDevice_supportsTextureSampleCount,
-    &_MTLDevice_hasUnifiedMemory,
-    &_MTLCaptureManager_sharedCaptureManager,
-    &_MTLCaptureManager_startCapture,
-    &_MTLCaptureManager_stopCapture,
-    &_MTLDevice_newTemporalScaler,
-    &_MTLDevice_newSpatialScaler,
-    &_MTLCommandBuffer_encodeTemporalScale,
-    &_MTLCommandBuffer_encodeSpatialScale,
-    &_NSString_string,
-    &_NSString_alloc_init,
-    &_DeveloperHUDProperties_instance,
-    &_DeveloperHUDProperties_addLabel,
-    &_DeveloperHUDProperties_updateLabel,
-    &_DeveloperHUDProperties_remove,
-    &_MetalDrawable_texture,
-    &_MetalLayer_nextDrawable,
-    &_MTLDevice_supportsFXSpatialScaler,
-    &_MTLDevice_supportsFXTemporalScaler,
-    &_MetalLayer_setProps,
-    &_MetalLayer_getProps,
-    &_CreateMetalViewFromHWND,
-    &_ReleaseMetalView,
-    &thunk32_SM50Initialize,
-    &thunk_SM50Destroy,
-    &thunk32_SM50Compile,
-    &thunk32_SM50GetCompiledBitcode,
-    &thunk_SM50DestroyBitcode,
-    &thunk32_SM50GetErrorMessage,
-    &thunk_SM50FreeError,
-    &thunk32_SM50CompileGeometryPipelineVertex,
-    &thunk32_SM50CompileGeometryPipelineGeometry,
-    NULL,
-    &thunk32_SM50CompileTessellationPipelineHull,
-    &thunk32_SM50CompileTessellationPipelineDomain,
-    &_MTLCommandEncoder_setLabel,
-    &_MTLDevice_setShouldMaximizeConcurrentCompilation,
-    &thunk32_SM50GetArgumentsInfo,
-    &_MTLCommandBuffer_error,
-    &_MTLCommandBuffer_logs,
-    &_MTLLogContainer_enumerate,
-    &_CGColorSpace_checkColorSpaceSupported,
-    &_MetalLayer_setColorSpace,
-    &_WMTGetPrimaryDisplayId,
-    &_WMTGetSecondaryDisplayId,
-    &_WMTGetDisplayDescription,
-    &_MetalLayer_getEDRValue,
-    &_MTLLibrary_newFunctionWithConstants,
-    &_WMTQueryDisplaySetting,
-    &_WMTUpdateDisplaySetting,
-    &_WMTQueryDisplaySettingForLayer,
-    &_MTLCommandBuffer_encodeWaitForEvent,
-    &_MTLSharedEvent_signalValue,
-    &_MTLSharedEvent_setWin32EventAtValue,
-    &_MTLDevice_newFence,
-    &_MTLDevice_newEvent,
-    &_MTLBuffer_updateContents,
-    &_SharedEventListener_create,
-    &_SharedEventListener_start,
-    &_SharedEventListener_destroy,
-    &_WMTGetOSVersion,
-    &_MTLDevice_newBinaryArchive,
-    &_MTLBinaryArchive_serialize,
-    &_DispatchData_alloc_init,
-    &_CacheReader_alloc_init,
-    &_CacheReader_get,
-    &_CacheWriter_alloc_init,
-    &_CacheWriter_set,
-    &_WMTSetMetalShaderCachePath,
-    &_MTLDevice_newSharedTexture,
-    &_WMTBootstrapRegister,
-    &_WMTBootstrapLookUp,
-    &_MTLSharedEvent_createMachPort,
-    &_MTLDevice_newSharedEventWithMachPort,
-    &_MTLDevice_registryID,
-    &_MTLSharedEvent_waitUntilSignaledValue,
-    &_MTLCounterSampleBuffer_newTimestampBuffer,
-    &_MTLCounterSampleBuffer_resolveCounterRange,
-    &_MTLCommandBuffer_blitCommandEncoderWithSampleBuffers,
-    &_MTLCommandBuffer_property,
-    &_MTLDevice_newTileRenderPipelineState,
-    &_MTLDevice_newResidencySet,
-    &_MTLResidencySet_addAllocations,
-    &_MTLResidencySet_removeAllocations,
-    &_MTLResidencySet_removeAllAllocations,
-    &_MTLResidencySet_commit,
-    &_MTLCommandQueue_addResidencySet,
-    &_MTLDevice_newHeap,
-    &_MTLDevice_heapBufferSizeAndAlign,
-    &_MTLDevice_heapTextureSizeAndAlign,
-    &_MTLHeap_newBuffer,
-    &_MTLHeap_newTexture,
-    &_MTLDevice_newIndirectCommandBuffer,
-    &_MTLDevice_newLibraryWithSource,
-    &_MTLTexture_getBytes,
-    &_MTLDevice_newInternalLibrary,
-};
+const void *__wine_unix_call_wow64_funcs[] = {WINEMETAL_UNIX_CALLS(ENTRY, ENTRY_WOW64, ENTRY_UNUSED)};
 #endif
