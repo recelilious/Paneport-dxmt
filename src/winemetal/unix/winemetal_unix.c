@@ -1,6 +1,7 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
+// Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them.
 #include <stdatomic.h>
 #include <dlfcn.h>
 #include <TargetConditionals.h>
@@ -542,6 +543,20 @@ MTLMeshRenderPipelineDescriptor ()
 
 @end
 
+/* The interface above is private, so the descriptor of another system or of a later one may not
+ * have it. A pipeline then has no logic operation, which is said once when one was asked for. */
+static void
+set_logic_operation(id descriptor, bool enabled, MTLLogicOperation operation) {
+  static atomic_flag reported = ATOMIC_FLAG_INIT;
+  if ([descriptor respondsToSelector:@selector(setLogicOperationEnabled:)] &&
+      [descriptor respondsToSelector:@selector(setLogicOperation:)]) {
+    [descriptor setLogicOperationEnabled:enabled];
+    [descriptor setLogicOperation:operation];
+  } else if (enabled && !atomic_flag_test_and_set(&reported)) {
+    fprintf(stderr, "[winemetal] no logic operation: the pipeline descriptor lacks setLogicOperation:\n");
+  }
+}
+
 #endif
 
 static NTSTATUS
@@ -572,8 +587,7 @@ _MTLDevice_newRenderPipelineState(void *obj) {
   }
 
 #ifndef DXMT_NO_PRIVATE_API
-  [descriptor setLogicOperationEnabled:info->logic_operation_enabled];
-  [descriptor setLogicOperation:(MTLLogicOperation)info->logic_operation];
+  set_logic_operation(descriptor, info->logic_operation_enabled, (MTLLogicOperation)info->logic_operation);
 #endif
   descriptor.depthAttachmentPixelFormat = to_metal_pixel_format(info->depth_pixel_format);
   descriptor.stencilAttachmentPixelFormat = to_metal_pixel_format(info->stencil_pixel_format);
@@ -639,8 +653,7 @@ _MTLDevice_newMeshRenderPipelineState(void *obj) {
   }
 
 #ifndef DXMT_NO_PRIVATE_API
-  [descriptor setLogicOperationEnabled:info->logic_operation_enabled];
-  [descriptor setLogicOperation:(MTLLogicOperation)info->logic_operation];
+  set_logic_operation(descriptor, info->logic_operation_enabled, (MTLLogicOperation)info->logic_operation);
 #endif
   descriptor.depthAttachmentPixelFormat = to_metal_pixel_format(info->depth_pixel_format);
   descriptor.stencilAttachmentPixelFormat = to_metal_pixel_format(info->stencil_pixel_format);
@@ -1108,9 +1121,18 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
     }
     case WMTRenderCommandMemoryBarrier: {
       struct wmtcmd_render_memory_barrier *body = (struct wmtcmd_render_memory_barrier *)next;
-      [encoder memoryBarrierWithScope:(MTLBarrierScope)body->scope
-                          afterStages:(MTLRenderStages)body->stages_after
-                         beforeStages:(MTLRenderStages)body->stages_before];
+      /* Metal had this barrier on macOS alone at first, so the encoder of an iOS device may lack it.
+       * The pass then goes on without the barrier, which is said once. */
+      static atomic_flag reported = ATOMIC_FLAG_INIT;
+      if ([encoder respondsToSelector:@selector(memoryBarrierWithScope:afterStages:beforeStages:)])
+        [encoder memoryBarrierWithScope:(MTLBarrierScope)body->scope
+                            afterStages:(MTLRenderStages)body->stages_after
+                           beforeStages:(MTLRenderStages)body->stages_before];
+      else if (!atomic_flag_test_and_set(&reported))
+        fprintf(
+            stderr, "[winemetal] no memory barrier: the render encoder lacks "
+                    "memoryBarrierWithScope:afterStages:beforeStages:\n"
+        );
       break;
     }
     case WMTRenderCommandDXMTGeometryDraw: {
@@ -1942,7 +1964,10 @@ _MTLCommandEncoder_setLabel(void *args) {
 static NTSTATUS
 _MTLDevice_setShouldMaximizeConcurrentCompilation(void *args) {
   struct unixcall_generic_obj_uint64_noret *params = args;
-  [(id<MTLDevice>)params->handle setShouldMaximizeConcurrentCompilation:(BOOL)params->arg];
+  id<MTLDevice> device = (id<MTLDevice>)params->handle;
+  /* Only a hint, and one that the devices of iOS do not take: there the selector is missing. */
+  if ([device respondsToSelector:@selector(setShouldMaximizeConcurrentCompilation:)])
+    [device setShouldMaximizeConcurrentCompilation:(BOOL)params->arg];
   return STATUS_SUCCESS;
 }
 
