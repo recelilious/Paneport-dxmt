@@ -23,10 +23,11 @@ create_winemetal_process(void) {
   if (!process)
     return NULL;
   process->lock = OS_UNFAIR_LOCK_INIT;
-  /* Without callbacks it compares its keys as pointers, retains nothing, and holds numbers as values. */
+  /* Without callbacks they compare their keys as pointers, retain nothing, and hold any value. */
   process->references = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
-  if (!process->references) {
-    free(process);
+  process->converted = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+  if (!process->references || !process->converted) {
+    free_winemetal_process(process);
     return NULL;
   }
   return process;
@@ -34,7 +35,10 @@ create_winemetal_process(void) {
 
 void
 free_winemetal_process(struct winemetal_process *process) {
-  CFRelease(process->references);
+  if (process->references)
+    CFRelease(process->references);
+  if (process->converted)
+    CFRelease(process->converted);
   free(process);
 }
 
@@ -110,6 +114,26 @@ remove_open_encoder(uint64_t encoder) {
 }
 
 void
+add_converted(void *converted, converted_destroy_t *destroy) {
+  struct winemetal_process *process = current_process();
+  if (!converted)
+    return;
+  unix_unfair_lock(&process->lock);
+  CFDictionarySetValue(process->converted, converted, (const void *)destroy);
+  unix_unfair_unlock(&process->lock);
+}
+
+void
+remove_converted(void *converted) {
+  struct winemetal_process *process = current_process();
+  if (!converted)
+    return;
+  unix_unfair_lock(&process->lock);
+  CFDictionaryRemoveValue(process->converted, converted);
+  unix_unfair_unlock(&process->lock);
+}
+
+void
 add_command_buffer(uint64_t cmdbuf) {
   struct winemetal_process *process = current_process();
   /* Metal calls this for a command buffer that failed too. The state stays until the count is 0. */
@@ -167,6 +191,11 @@ release_left_object(const void *key, const void *value, void *context) {
 }
 
 static void
+destroy_converted(const void *key, const void *value, void *context) {
+  ((converted_destroy_t *)value)((void *)key);
+}
+
+static void
 end_left_encoder(struct open_encoder *open) {
   @try {
     [open->encoder endEncoding];
@@ -191,7 +220,7 @@ signal_left_event(const void *key, const void *value, void *context) {
 
 static void
 release_all_left(struct winemetal_process *process, unsigned int slot) {
-  long count = CFDictionaryGetCount(process->references);
+  long objects = CFDictionaryGetCount(process->references), converted = CFDictionaryGetCount(process->converted);
   struct left_objects left = {0};
   struct open_encoder *open;
   left.parents = [[NSMutableArray alloc] init];
@@ -209,12 +238,13 @@ release_all_left(struct winemetal_process *process, unsigned int slot) {
   @autoreleasepool {
     [left.devices release];
   }
+  CFDictionaryApplyFunction(process->converted, destroy_converted, NULL);
   fprintf(
       stderr,
-      "[winemetal] the program in slot %u left %ld objects, among them %lu buffers of %llu KiB, %lu textures of "
-      "%llu KiB and %lu heaps of %llu KiB\n",
-      slot, count, left.buffers, left.buffer_bytes / 1024, left.textures, left.texture_bytes / 1024, left.heaps,
-      left.heap_bytes / 1024
+      "[winemetal] the program in slot %u left %ld objects of Metal, among them %lu buffers of %llu KiB, %lu textures "
+      "of %llu KiB and %lu heaps of %llu KiB, and %ld objects of the shader converter\n",
+      slot, objects, left.buffers, left.buffer_bytes / 1024, left.textures, left.texture_bytes / 1024, left.heaps,
+      left.heap_bytes / 1024, converted
   );
 }
 
@@ -240,7 +270,8 @@ release_left_objects(struct winemetal_process *process, unsigned int slot) {
     }
     return false;
   }
-  if (!process->open_encoders && !CFDictionaryGetCount(process->references))
+  if (!process->open_encoders && !CFDictionaryGetCount(process->references) &&
+      !CFDictionaryGetCount(process->converted))
     return true;
   /* Elsewhere, since thousands of objects take a while, and the reaper has other work. */
   process->releasing = true;

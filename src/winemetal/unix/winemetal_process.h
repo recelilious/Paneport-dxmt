@@ -28,8 +28,9 @@ struct winemetal_process {
   _Atomic(bool) shares_events;       /* another program may wait for its events */
   _Atomic(unsigned int) committed;   /* command buffers that the GPU has not completed */
 
-  os_unfair_lock lock;               /* guards the two below as long as the program has threads */
+  os_unfair_lock lock;               /* guards the three below as long as the program has threads */
   CFMutableDictionaryRef references; /* from an object to how many references the program holds */
+  CFMutableDictionaryRef converted;  /* from what the shader converter made to its converted_destroy_t */
   struct open_encoder *open_encoders;
 
   /* for release_left_objects */
@@ -58,6 +59,12 @@ void remove_reference(uint64_t object);
  * each encoder, and its command buffer, until the program has ended the encoding. */
 void add_open_encoder(uint64_t encoder, uint64_t cmdbuf);
 void remove_open_encoder(uint64_t encoder);
+
+/* Notes a shader, a bitcode or an error that the shader converter made for the program, with the
+ * function that destroys it. The other one comes before the program destroys it. */
+typedef void converted_destroy_t(void *converted);
+void add_converted(void *converted, converted_destroy_t *destroy);
+void remove_converted(void *converted);
 
 /* Counts a command buffer until the GPU has completed it. The program is about to commit it. */
 void add_command_buffer(uint64_t cmdbuf);

@@ -2,7 +2,7 @@
 // Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
 // Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C and C++ exceptions of every unix call.
-// Changed for Paneport on 2026-12-22: lists the event listeners of each Windows process, whose end stops their threads and the waits for shared events, and counts the references that it holds, which its end gives back.
+// Changed for Paneport on 2026-12-22: lists the event listeners of each Windows process, whose end stops their threads and the waits for shared events, and what it holds of Metal and of the shader converter, which its end gives back.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 #include <stdatomic.h>
 #include <dlfcn.h>
@@ -1873,6 +1873,40 @@ _ReleaseMetalView(void *obj) {
 
   return STATUS_SUCCESS;
 }
+
+#endif
+
+#ifndef DXMT_NATIVE
+
+/* What the shader converter makes is no object of Metal, and counts on its own. Every call below
+ * goes through these macros, which note what it made for the program, or that the program gave it
+ * back. An error comes only from a call that failed, and only when the caller asked for it. */
+static int
+note_converted(int failed, void **made, converted_destroy_t *destroy, void **error) {
+  if (!failed)
+    add_converted(*made, destroy);
+  else if (error)
+    add_converted(*error, SM50FreeError);
+  return failed;
+}
+
+#define NOTE_BITCODE(call, bitcode, error) note_converted(call, bitcode, SM50DestroyBitcode, error)
+
+#define SM50Initialize(bytecode, size, shader, reflection, error)                                                      \
+  note_converted(SM50Initialize(bytecode, size, shader, reflection, error), shader, SM50Destroy, error)
+#define SM50Compile(shader, args, name, bitcode, error)                                                                \
+  NOTE_BITCODE(SM50Compile(shader, args, name, bitcode, error), bitcode, error)
+#define SM50CompileTessellationPipelineHull(vertex, hull, args, name, bitcode, error)                                  \
+  NOTE_BITCODE(SM50CompileTessellationPipelineHull(vertex, hull, args, name, bitcode, error), bitcode, error)
+#define SM50CompileTessellationPipelineDomain(hull, domain, args, name, bitcode, error)                                \
+  NOTE_BITCODE(SM50CompileTessellationPipelineDomain(hull, domain, args, name, bitcode, error), bitcode, error)
+#define SM50CompileGeometryPipelineVertex(vertex, geometry, args, name, bitcode, error)                                \
+  NOTE_BITCODE(SM50CompileGeometryPipelineVertex(vertex, geometry, args, name, bitcode, error), bitcode, error)
+#define SM50CompileGeometryPipelineGeometry(vertex, geometry, args, name, bitcode, error)                              \
+  NOTE_BITCODE(SM50CompileGeometryPipelineGeometry(vertex, geometry, args, name, bitcode, error), bitcode, error)
+#define SM50Destroy(shader) (remove_converted(shader), SM50Destroy(shader))
+#define SM50DestroyBitcode(bitcode) (remove_converted(bitcode), SM50DestroyBitcode(bitcode))
+#define SM50FreeError(error) (remove_converted(error), SM50FreeError(error))
 
 #endif
 
