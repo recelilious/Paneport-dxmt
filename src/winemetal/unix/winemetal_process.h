@@ -48,8 +48,7 @@ current_process(void) {
 struct winemetal_process *create_winemetal_process(void);
 void free_winemetal_process(struct winemetal_process *process);
 
-/* The program has got a reference to each of the two, of which any may be null. A thread that ends
- * in here has counted both. */
+/* The program has got a reference to each of the two, of which any may be null. */
 void add_references(uint64_t object, uint64_t error);
 /* The program gives a reference back. Nothing counts some objects, such as an autorelease pool. */
 void remove_reference(uint64_t object);

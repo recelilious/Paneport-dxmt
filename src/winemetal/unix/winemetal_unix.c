@@ -68,15 +68,9 @@ _NSObject_retain(void *obj) {
 static NTSTATUS
 _NSObject_release(void *obj) {
   obj_handle_t handle = *(obj_handle_t *)obj;
-  /* The count comes first: once the object is gone, another may have its address. The two are held
-   * together like a lock, so that a thread that is ended here has done both or neither. */
-  __wine_unix_lock_enter();
-  @try {
-    remove_reference(handle);
-    [(NSObject *)handle release];
-  } @finally {
-    __wine_unix_lock_leave();
-  }
+  /* The count comes first: once the object is gone, another may have its address. */
+  remove_reference(handle);
+  [(NSObject *)handle release];
   return STATUS_SUCCESS;
 }
 
@@ -521,14 +515,8 @@ _MTLCommandBuffer_renderCommandEncoder(void *obj) {
 static NTSTATUS
 _MTLCommandEncoder_endEncoding(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
-  /* held together like _NSObject_release */
-  __wine_unix_lock_enter();
-  @try {
-    [(id<MTLCommandEncoder>)params->handle endEncoding];
-    remove_open_encoder(params->handle);
-  } @finally {
-    __wine_unix_lock_leave();
-  }
+  [(id<MTLCommandEncoder>)params->handle endEncoding];
+  remove_open_encoder(params->handle);
   return STATUS_SUCCESS;
 }
 
