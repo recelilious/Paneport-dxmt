@@ -2,6 +2,7 @@
 // Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
 // Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C and C++ exceptions of every unix call.
+// Changed for Paneport on 2026-12-22: lists the event listeners of each Windows process, whose end stops their threads.
 #include <stdatomic.h>
 #include <dlfcn.h>
 #include <TargetConditionals.h>
@@ -25,10 +26,14 @@
 #include "../airconv_thunks.h"
 #include "dxmt_command.h"
 #include "iosdrv_metal.h"
+#ifndef DXMT_NATIVE
+#include "wine/unix_process.h"
+#endif
 
 typedef int NTSTATUS;
 #define STATUS_SUCCESS 0
 #define STATUS_UNSUCCESSFUL 0xC0000001
+#define STATUS_NO_MEMORY 0xC0000017
 
 #if TARGET_OS_IPHONE
 #include "winemetal_ios.h"
@@ -2676,10 +2681,78 @@ _MTLSharedEvent_signalValue(void *obj) {
 
 #ifndef DXMT_NATIVE
 
-typedef struct {
-  _Atomic(CFRunLoopRef) runloop_ref;
+/* The run loop of a program's thread, in which a D3D device sets the program's events. Metal calls
+ * a notification on a thread of its own, which is no Windows thread. The notification retains the
+ * listener, so it may come after the device's end, and even after the program's. */
+@interface WMTSharedEventListener : NSObject {
+@public
+  WMTSharedEventListener *next; /* in the list of its process */
   MTLSharedEventListener *shared_listener;
-} *shared_event_listener_t;
+  _Atomic(CFRunLoopRef) runloop_ref; /* NULL until the thread has come */
+  CFRunLoopSourceRef stop_source;    /* ends the run loop */
+  _Atomic(bool) stopped;
+  bool started;   /* the thread has come */
+  bool destroyed; /* the device has let go of it */
+}
+@end
+
+@implementation WMTSharedEventListener
+- (void)dealloc {
+  CFRunLoopRef runloop = atomic_load_explicit(&runloop_ref, memory_order_acquire);
+  if (stop_source)
+    CFRelease(stop_source);
+  if (runloop)
+    CFRelease(runloop);
+  [shared_listener release];
+  [super dealloc];
+}
+@end
+
+typedef WMTSharedEventListener *shared_event_listener_t;
+
+/* What this library keeps for one Windows process, behind its slot in the process's record: several
+ * of them can share one Unix process. A program that ends releases no device, and a listener's
+ * thread would stay in its run loop, and keep the program's memory with it. */
+struct winemetal_process {
+  shared_event_listener_t listeners;
+};
+
+/* It guards the lists of all processes, and the listeners in them. */
+static pthread_mutex_t listeners_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* For a thread of a Windows process. */
+static struct winemetal_process *
+current_process(void) {
+  return get_unix_process()->libs[UNIX_PROCESS_WINEMETAL];
+}
+
+static void
+stop_current_run_loop(void *info) {
+  CFRunLoopStop(CFRunLoopGetCurrent());
+}
+
+/* The mutex is held. A stop from here could come before the thread has entered its run loop, which
+ * would then run on. A source that was signaled is still ready to fire when the run loop starts. */
+static void
+stop_listener(shared_event_listener_t q) {
+  atomic_store_explicit(&q->stopped, true, memory_order_release);
+  if (q->stop_source) {
+    CFRunLoopSourceSignal(q->stop_source);
+    CFRunLoopWakeUp(atomic_load_explicit(&q->runloop_ref, memory_order_relaxed));
+  }
+}
+
+/* Takes a listener off the list of the calling thread's process, and gives it up. The mutex is held. */
+static void
+release_listener(shared_event_listener_t q) {
+  shared_event_listener_t *link = &current_process()->listeners;
+  while (*link && *link != q)
+    link = &(*link)->next;
+  if (*link) {
+    *link = q->next;
+    [q release];
+  }
+}
 
 extern NTSTATUS NtSetEvent(void *handle, void *prev_state);
 
@@ -2692,18 +2765,20 @@ _MTLSharedEvent_setWin32EventAtValue(void *obj) {
       notifyListener:q->shared_listener
              atValue:params->value
                block:^(id<MTLSharedEvent> _e, uint64_t _v) {
-                 // NOTE: must ensure no more notification comes after listener been destroyed.
-                 while (!atomic_load_explicit(&q->runloop_ref, memory_order_acquire)) {
+                 CFRunLoopRef runloop;
+                 while (!(runloop = atomic_load_explicit(&q->runloop_ref, memory_order_acquire))) {
+                   if (atomic_load_explicit(&q->stopped, memory_order_acquire))
+                     return;
 #if defined(__x86_64__)
                    _mm_pause();
 #elif defined(__aarch64__)
           __asm__ __volatile__("yield");
 #endif
                  }
-                 CFRunLoopPerformBlock(q->runloop_ref, kCFRunLoopCommonModes, ^{
+                 CFRunLoopPerformBlock(runloop, kCFRunLoopCommonModes, ^{
                    NtSetEvent(nt_event_handle, NULL);
                  });
-                 CFRunLoopWakeUp(q->runloop_ref);
+                 CFRunLoopWakeUp(runloop);
                }];
   return STATUS_SUCCESS;
 }
@@ -2712,24 +2787,42 @@ static NTSTATUS
 _SharedEventListener_start(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
   shared_event_listener_t q = (shared_event_listener_t)params->handle;
-  CFRunLoopRef uninited = NULL;
-  if (q && atomic_compare_exchange_strong(&q->runloop_ref, &uninited, CFRunLoopGetCurrent())) {
-    /* Add a dummy source so the runloop stays running */
-    CFRunLoopSourceContext source_context = {0};
-    CFRunLoopSourceRef source = CFRunLoopSourceCreate(NULL, 0, &source_context);
-    CFRunLoopAddSource(q->runloop_ref, source, kCFRunLoopCommonModes);
-    CFRunLoopRun();
+  bool run = false;
+  if (!q)
+    return STATUS_SUCCESS;
+  unix_mutex_lock(&listeners_mutex);
+  if (!q->started) {
+    q->started = true;
+    if (q->destroyed) {
+      release_listener(q);
+    } else if (!atomic_load_explicit(&q->stopped, memory_order_relaxed)) {
+      /* This source also keeps the run loop running, which ends when it has none. */
+      CFRunLoopSourceContext source_context = {.perform = stop_current_run_loop};
+      CFRunLoopRef runloop = (CFRunLoopRef)CFRetain(CFRunLoopGetCurrent());
+      q->stop_source = CFRunLoopSourceCreate(NULL, 0, &source_context);
+      CFRunLoopAddSource(runloop, q->stop_source, kCFRunLoopCommonModes);
+      atomic_store_explicit(&q->runloop_ref, runloop, memory_order_release);
+      run = true;
+    }
   }
+  unix_mutex_unlock(&listeners_mutex);
+  /* The listener may be gone at any time from here on. */
+  if (run)
+    CFRunLoopRun();
   return STATUS_SUCCESS;
 }
 
 static NTSTATUS
 _SharedEventListener_create(void *obj) {
   struct unixcall_generic_obj_ret *params = obj;
-  shared_event_listener_t q = malloc(sizeof(*q));
+  struct winemetal_process *process = current_process();
+  shared_event_listener_t q = [[WMTSharedEventListener alloc] init];
   if (q) {
-    q->runloop_ref = NULL;
     q->shared_listener = [[MTLSharedEventListener alloc] init];
+    unix_mutex_lock(&listeners_mutex);
+    q->next = process->listeners;
+    process->listeners = q;
+    unix_mutex_unlock(&listeners_mutex);
   }
   params->ret = (obj_handle_t)q;
   return STATUS_SUCCESS;
@@ -2739,14 +2832,54 @@ static NTSTATUS
 _SharedEventListener_destroy(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
   shared_event_listener_t q = (shared_event_listener_t)params->handle;
-  if (q && q->runloop_ref) {
-    CFRunLoopStop(q->runloop_ref);
-    q->runloop_ref = NULL;
-    [q->shared_listener release];
-    q->shared_listener = nil;
-    free(q);
-  }
+  if (!q)
+    return STATUS_SUCCESS;
+  unix_mutex_lock(&listeners_mutex);
+  stop_listener(q);
+  q->destroyed = true;
+  /* A thread that has yet to come with the handle releases the listener itself. */
+  if (q->started)
+    release_listener(q);
+  unix_mutex_unlock(&listeners_mutex);
   return STATUS_SUCCESS;
+}
+
+/* ntdll calls this once for each Windows process that loads the module. */
+int
+__wine_unix_process_init(struct unix_process *process) {
+  struct winemetal_process *state = calloc(1, sizeof(*state));
+  if (!state)
+    return STATUS_NO_MEMORY;
+  process->libs[UNIX_PROCESS_WINEMETAL] = state;
+  return STATUS_SUCCESS;
+}
+
+/* ntdll calls this at the end of a Windows process that shares the Unix process with others, on a
+ * thread that belongs to none of them and that waits for no lock. Metal's other objects that the
+ * program did not release stay, since this library keeps no list of them. */
+int
+__wine_unix_process_reap(struct unix_process *process, enum unix_process_reap step) {
+  struct winemetal_process *state = process->libs[UNIX_PROCESS_WINEMETAL];
+  if (!state)
+    return 1;
+  if (!unix_mutex_trylock(&listeners_mutex))
+    return 0;
+  @autoreleasepool {
+    shared_event_listener_t q = state->listeners, next;
+    for (; q; q = next) {
+      next = q->next;
+      if (step == UNIX_PROCESS_REAP_FREE)
+        [q release];
+      else
+        stop_listener(q);
+    }
+  }
+  unix_mutex_unlock(&listeners_mutex);
+  if (step == UNIX_PROCESS_REAP_FREE) {
+    process->libs[UNIX_PROCESS_WINEMETAL] = NULL;
+    free(state);
+  }
+  return 1;
 }
 
 #else
