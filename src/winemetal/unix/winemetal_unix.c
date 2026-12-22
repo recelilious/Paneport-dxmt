@@ -2740,7 +2740,7 @@ _MTLSharedEvent_signalValue(void *obj) {
 
 #ifndef DXMT_NATIVE
 
-/* The run loop of a program's thread, in which a D3D device sets the program's events. Metal calls
+/* The run loop of a program's thread, which sets the program's events for a D3D device. Metal calls
  * a notification on a thread of its own, which is no Windows thread. The notification retains the
  * listener, so it may come after the device's end, and even after the program's. */
 @interface WMTSharedEventListener : NSObject {
@@ -2749,8 +2749,10 @@ _MTLSharedEvent_signalValue(void *obj) {
   MTLSharedEventListener *shared_listener;
   _Atomic(CFRunLoopRef) runloop_ref; /* NULL until the thread has come */
   CFRunLoopSourceRef stop_source;    /* ends the run loop */
+  CFMutableArrayRef events;          /* the handles to set, for the run loop's thread alone */
   _Atomic(bool) stopped;
   bool started;   /* the thread has come */
+  bool running;   /* the thread uses the listener, and releases it if the device has let go of it */
   bool destroyed; /* the device has let go of it */
 }
 @end
@@ -2760,6 +2762,8 @@ _MTLSharedEvent_signalValue(void *obj) {
   CFRunLoopRef runloop = atomic_load_explicit(&runloop_ref, memory_order_acquire);
   if (stop_source)
     CFRelease(stop_source);
+  if (events)
+    CFRelease(events);
   if (runloop)
     CFRelease(runloop);
   [shared_listener release];
@@ -2788,7 +2792,7 @@ stop_current_run_loop(void *info) {
 static void
 stop_listener(shared_event_listener_t q) {
   atomic_store_explicit(&q->stopped, true, memory_order_release);
-  if (q->stop_source) {
+  if (q->running) {
     CFRunLoopSourceSignal(q->stop_source);
     CFRunLoopWakeUp(atomic_load_explicit(&q->runloop_ref, memory_order_relaxed));
   }
@@ -2818,6 +2822,7 @@ _MTLSharedEvent_setWin32EventAtValue(void *obj) {
              atValue:params->value
                block:^(id<MTLSharedEvent> _e, uint64_t _v) {
                  CFRunLoopRef runloop;
+                 CFMutableArrayRef events;
                  while (!(runloop = atomic_load_explicit(&q->runloop_ref, memory_order_acquire))) {
                    if (atomic_load_explicit(&q->stopped, memory_order_acquire))
                      return;
@@ -2827,8 +2832,14 @@ _MTLSharedEvent_setWin32EventAtValue(void *obj) {
           __asm__ __volatile__("yield");
 #endif
                  }
+                 /* A thread that has been ended leaves in NtSetEvent, and must not do so inside of the
+                  * run loop. So the block only notes the event. It takes the array, because it would
+                  * retain the listener: a block that comes too late stays in the run loop, which the
+                  * listener retains. */
+                 events = q->events;
                  CFRunLoopPerformBlock(runloop, kCFRunLoopCommonModes, ^{
-                   NtSetEvent(nt_event_handle, NULL);
+                   CFArrayAppendValue(events, nt_event_handle);
+                   CFRunLoopStop(CFRunLoopGetCurrent());
                  });
                  CFRunLoopWakeUp(runloop);
                }];
@@ -2853,14 +2864,26 @@ _SharedEventListener_start(void *obj) {
       CFRunLoopRef runloop = (CFRunLoopRef)CFRetain(CFRunLoopGetCurrent());
       q->stop_source = CFRunLoopSourceCreate(NULL, 0, &source_context);
       CFRunLoopAddSource(runloop, q->stop_source, kCFRunLoopCommonModes);
+      q->events = CFArrayCreateMutable(NULL, 0, NULL);
       atomic_store_explicit(&q->runloop_ref, runloop, memory_order_release);
+      q->running = true;
       run = true;
     }
   }
   unix_mutex_unlock(&listeners_mutex);
-  /* The listener may be gone at any time from here on. */
-  if (run)
+  if (!run)
+    return STATUS_SUCCESS;
+  do {
     CFRunLoopRun();
+    for (CFIndex i = 0; i < CFArrayGetCount(q->events); i++)
+      NtSetEvent((void *)CFArrayGetValueAtIndex(q->events, i), NULL);
+    CFArrayRemoveAllValues(q->events);
+  } while (!atomic_load_explicit(&q->stopped, memory_order_acquire));
+  unix_mutex_lock(&listeners_mutex);
+  q->running = false;
+  if (q->destroyed)
+    release_listener(q);
+  unix_mutex_unlock(&listeners_mutex);
   return STATUS_SUCCESS;
 }
 
@@ -2891,8 +2914,9 @@ _SharedEventListener_destroy(void *obj) {
   unix_mutex_lock(&listeners_mutex);
   stop_listener(q);
   q->destroyed = true;
-  /* A thread that has yet to come with the handle releases the listener itself. */
-  if (q->started)
+  /* A thread that has yet to come with the handle, or to leave the run loop, releases the listener
+   * itself. If it is ended before that, the listener stays until the program's end. */
+  if (q->started && !q->running)
     release_listener(q);
   unix_mutex_unlock(&listeners_mutex);
   return STATUS_SUCCESS;
