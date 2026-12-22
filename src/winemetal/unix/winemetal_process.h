@@ -6,7 +6,7 @@
 /* What winemetal keeps for each Windows process, behind its slot in the process's record. In
  * Paneport's single-process mode several of them share one Unix process, which goes on when one of
  * them ends. A program that ends gives no object of Metal back, so winemetal counts the references
- * that each program holds. */
+ * that each program holds, and gives them back for it. */
 
 #pragma once
 
@@ -25,9 +25,17 @@ struct open_encoder;
 struct winemetal_process {
   WMTSharedEventListener *listeners; /* guarded by listeners_mutex of winemetal_unix.c */
   _Atomic(bool) ends;                /* no thread of it waits for the GPU any longer */
-  os_unfair_lock lock;               /* guards what follows */
+  _Atomic(bool) shares_events;       /* another program may wait for its events */
+  _Atomic(unsigned int) committed;   /* command buffers that the GPU has not completed */
+
+  os_unfair_lock lock;               /* guards the two below as long as the program has threads */
   CFMutableDictionaryRef references; /* from an object to how many references the program holds */
   struct open_encoder *open_encoders;
+
+  /* for release_left_objects */
+  unsigned int waits; /* how often it found the GPU at work */
+  bool releasing;
+  _Atomic(bool) released;
 };
 
 /* For a thread of a Windows process. */
@@ -51,6 +59,15 @@ void remove_reference(uint64_t object);
 void add_open_encoder(uint64_t encoder, uint64_t cmdbuf);
 void remove_open_encoder(uint64_t encoder);
 
+/* Counts a command buffer until the GPU has completed it. The program is about to commit it. */
+void add_command_buffer(uint64_t cmdbuf);
+/* The program gives an event to another one, or got it from one. */
+void set_shares_events(void);
+
+/* For ntdll's reaper, once the last thread of the program has left. Gives back what the program
+ * still holds, and returns false until that is done. */
+bool release_left_objects(struct winemetal_process *process, unsigned int slot);
+
 #else
 
 /* DXMT without Wine serves the one program of the Unix process, and the kernel cleans up. */
@@ -58,6 +75,8 @@ static inline void add_references(uint64_t object, uint64_t error) {}
 static inline void remove_reference(uint64_t object) {}
 static inline void add_open_encoder(uint64_t encoder, uint64_t cmdbuf) {}
 static inline void remove_open_encoder(uint64_t encoder) {}
+static inline void add_command_buffer(uint64_t cmdbuf) {}
+static inline void set_shares_events(void) {}
 static inline void __wine_unix_lock_enter(void) {}
 static inline void __wine_unix_lock_leave(void) {}
 

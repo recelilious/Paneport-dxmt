@@ -2,7 +2,7 @@
 // Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
 // Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C and C++ exceptions of every unix call.
-// Changed for Paneport on 2026-12-22: lists the event listeners of each Windows process, whose end stops their threads and the waits for shared events, and counts the references that it holds.
+// Changed for Paneport on 2026-12-22: lists the event listeners of each Windows process, whose end stops their threads and the waits for shared events, and counts the references that it holds, which its end gives back.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 #include <stdatomic.h>
 #include <dlfcn.h>
@@ -155,6 +155,7 @@ _MTLCommandQueue_commandBuffer(void *obj) {
 static NTSTATUS
 _MTLCommandBuffer_commit(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
+  add_command_buffer(params->handle);
   [(id<MTLCommandBuffer>)params->handle commit];
   return STATUS_SUCCESS;
 }
@@ -2874,13 +2875,14 @@ __wine_unix_process_init(struct unix_process *process) {
 }
 
 /* ntdll calls this at the end of a Windows process that shares the Unix process with others, on a
- * thread that belongs to none of them and that waits for no lock. Metal's other objects that the
- * program did not release stay. */
+ * thread that belongs to none of them and that waits for no lock. */
 int
 __wine_unix_process_reap(struct unix_process *process, enum unix_process_reap step) {
   struct winemetal_process *state = process->libs[UNIX_PROCESS_WINEMETAL];
   if (!state)
     return 1;
+  if (step == UNIX_PROCESS_REAP_FREE && !release_left_objects(state, process->slot))
+    return 0;
   if (!unix_mutex_trylock(&listeners_mutex))
     return 0;
   atomic_store_explicit(&state->ends, true, memory_order_release);
@@ -3101,6 +3103,7 @@ _MTLSharedEvent_createMachPort(void *obj) {
   
   params->ret_mach_port = port;
   [handle release];
+  set_shares_events();
   return STATUS_SUCCESS;
 }
 
@@ -3110,6 +3113,7 @@ _MTLDevice_newSharedEventWithMachPort(void *obj) {
   id<MTLDevice> device = (id<MTLDevice>)params->device;
   id<MTLDeviceSPI> deviceSPI = (id<MTLDeviceSPI>)device;
   params->ret_event = (obj_handle_t)[deviceSPI newSharedEventWithMachPort:params->mach_port];
+  set_shares_events();
   return STATUS_SUCCESS;
 }
 

@@ -6,6 +6,7 @@
 /* The state of each Windows process, which winemetal_process.h describes. DXMT without Wine is built
  * without this file. */
 
+#include <stdio.h>
 #include <stdlib.h>
 #import <Metal/Metal.h>
 #include "winemetal_process.h"
@@ -106,4 +107,146 @@ remove_open_encoder(uint64_t encoder) {
   unix_unfair_unlock(&process->lock);
   if (open)
     release_open_encoder(open);
+}
+
+void
+add_command_buffer(uint64_t cmdbuf) {
+  struct winemetal_process *process = current_process();
+  /* Metal calls this for a command buffer that failed too. The state stays until the count is 0. */
+  [(id<MTLCommandBuffer>)cmdbuf addCompletedHandler:^(id<MTLCommandBuffer> _) {
+    atomic_fetch_sub_explicit(&process->committed, 1, memory_order_release);
+  }];
+  /* Second, since the first raises an exception for a command buffer that is committed already. */
+  atomic_fetch_add_explicit(&process->committed, 1, memory_order_relaxed);
+}
+
+void
+set_shares_events(void) {
+  atomic_store_explicit(&current_process()->shares_events, true, memory_order_relaxed);
+}
+
+/* What a program left. */
+struct left_objects {
+  unsigned long buffers, textures, heaps;
+  unsigned long long buffer_bytes, texture_bytes, heap_bytes;
+  NSMutableArray *parents; /* heaps and command queues, which stay until all else but the devices is gone */
+  NSMutableArray *devices;
+};
+
+static void
+release_left_object(const void *key, const void *value, void *context) {
+  struct left_objects *left = context;
+  id object = (id)key;
+  uintptr_t references = (uintptr_t)value;
+  @try {
+    if ([object conformsToProtocol:@protocol(MTLTexture)]) {
+      id<MTLTexture> texture = object;
+      left->textures++;
+      /* The memory of a view, or of a texture in a heap, is its parent's. */
+      if (![texture parentTexture] && ![texture buffer] && ![texture heap])
+        left->texture_bytes += [texture allocatedSize];
+    } else if ([object conformsToProtocol:@protocol(MTLBuffer)]) {
+      id<MTLBuffer> buffer = object;
+      left->buffers++;
+      if (![buffer heap])
+        left->buffer_bytes += [buffer allocatedSize];
+    } else if ([object conformsToProtocol:@protocol(MTLHeap)]) {
+      left->heaps++;
+      left->heap_bytes += [(id<MTLHeap>)object currentAllocatedSize];
+      [left->parents addObject:object];
+    } else if ([object conformsToProtocol:@protocol(MTLCommandQueue)]) {
+      [left->parents addObject:object];
+    } else if ([object conformsToProtocol:@protocol(MTLDevice)]) {
+      [left->devices addObject:object];
+    }
+    while (references--)
+      [object release];
+  } @catch (...) {
+    fprintf(stderr, "[winemetal] an object that a program left raised an exception\n");
+  }
+}
+
+static void
+end_left_encoder(struct open_encoder *open) {
+  @try {
+    [open->encoder endEncoding];
+    release_open_encoder(open);
+  } @catch (...) {
+    fprintf(stderr, "[winemetal] an encoder that a program left raised an exception\n");
+  }
+}
+
+/* A command buffer may wait for a value of an event that only a thread of the program would have
+ * signaled. */
+static void
+signal_left_event(const void *key, const void *value, void *context) {
+  id object = (id)key;
+  @try {
+    if ([object conformsToProtocol:@protocol(MTLSharedEvent)])
+      [(id<MTLSharedEvent>)object setSignaledValue:UINT64_MAX];
+  } @catch (...) {
+    fprintf(stderr, "[winemetal] an event that a program left raised an exception\n");
+  }
+}
+
+static void
+release_all_left(struct winemetal_process *process, unsigned int slot) {
+  long count = CFDictionaryGetCount(process->references);
+  struct left_objects left = {0};
+  struct open_encoder *open;
+  left.parents = [[NSMutableArray alloc] init];
+  left.devices = [[NSMutableArray alloc] init];
+  @autoreleasepool {
+    while ((open = process->open_encoders)) {
+      process->open_encoders = open->next;
+      end_left_encoder(open);
+    }
+    CFDictionaryApplyFunction(process->references, release_left_object, &left);
+  }
+  @autoreleasepool {
+    [left.parents release];
+  }
+  @autoreleasepool {
+    [left.devices release];
+  }
+  fprintf(
+      stderr,
+      "[winemetal] the program in slot %u left %ld objects, among them %lu buffers of %llu KiB, %lu textures of "
+      "%llu KiB and %lu heaps of %llu KiB\n",
+      slot, count, left.buffers, left.buffer_bytes / 1024, left.textures, left.texture_bytes / 1024, left.heaps,
+      left.heap_bytes / 1024
+  );
+}
+
+/* The reaper calls again every 250 ms. */
+#define WAITS_BEFORE_SIGNAL 4
+
+bool
+release_left_objects(struct winemetal_process *process, unsigned int slot) {
+  unsigned int committed;
+  if (process->releasing)
+    return atomic_load_explicit(&process->released, memory_order_acquire);
+  /* The GPU may still use what the program left. A command buffer keeps the objects that were
+   * encoded into it, but not those that a shader reaches through an address, nor the program's own
+   * memory, which ntdll frees after this. */
+  if ((committed = atomic_load_explicit(&process->committed, memory_order_acquire))) {
+    if (++process->waits == WAITS_BEFORE_SIGNAL) {
+      fprintf(
+          stderr, "[winemetal] the GPU still has %u command buffers of the program in slot %u a second after its end\n",
+          committed, slot
+      );
+      if (!atomic_load_explicit(&process->shares_events, memory_order_relaxed))
+        CFDictionaryApplyFunction(process->references, signal_left_event, NULL);
+    }
+    return false;
+  }
+  if (!process->open_encoders && !CFDictionaryGetCount(process->references))
+    return true;
+  /* Elsewhere, since thousands of objects take a while, and the reaper has other work. */
+  process->releasing = true;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+    release_all_left(process, slot);
+    atomic_store_explicit(&process->released, true, memory_order_release);
+  });
+  return false;
 }
