@@ -2,7 +2,7 @@
 // Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
 // Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C and C++ exceptions of every unix call.
-// Changed for Paneport on 2026-12-22: lists the event listeners of each Windows process, whose end stops their threads.
+// Changed for Paneport on 2026-12-22: lists the event listeners of each Windows process, whose end stops their threads and the waits for shared events.
 #include <stdatomic.h>
 #include <dlfcn.h>
 #include <TargetConditionals.h>
@@ -2715,6 +2715,7 @@ typedef WMTSharedEventListener *shared_event_listener_t;
  * thread would stay in its run loop, and keep the program's memory with it. */
 struct winemetal_process {
   shared_event_listener_t listeners;
+  _Atomic(bool) ends; /* no thread of it waits for the GPU any longer */
 };
 
 /* It guards the lists of all processes, and the listeners in them. */
@@ -2724,6 +2725,11 @@ static pthread_mutex_t listeners_mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct winemetal_process *
 current_process(void) {
   return get_unix_process()->libs[UNIX_PROCESS_WINEMETAL];
+}
+
+static bool
+current_process_ends(void) {
+  return atomic_load_explicit(&current_process()->ends, memory_order_acquire);
 }
 
 static void
@@ -2822,6 +2828,8 @@ _SharedEventListener_create(void *obj) {
     unix_mutex_lock(&listeners_mutex);
     q->next = process->listeners;
     process->listeners = q;
+    if (atomic_load_explicit(&process->ends, memory_order_relaxed))
+      stop_listener(q);
     unix_mutex_unlock(&listeners_mutex);
   }
   params->ret = (obj_handle_t)q;
@@ -2864,6 +2872,7 @@ __wine_unix_process_reap(struct unix_process *process, enum unix_process_reap st
     return 1;
   if (!unix_mutex_trylock(&listeners_mutex))
     return 0;
+  atomic_store_explicit(&state->ends, true, memory_order_release);
   @autoreleasepool {
     shared_event_listener_t q = state->listeners, next;
     for (; q; q = next) {
@@ -2883,6 +2892,11 @@ __wine_unix_process_reap(struct unix_process *process, enum unix_process_reap st
 }
 
 #else
+static bool
+current_process_ends(void) {
+  return false;
+}
+
 static NTSTATUS
 _MTLSharedEvent_setWin32EventAtValue(void *obj) {
   // nop
@@ -3097,11 +3111,20 @@ _MTLDevice_registryID(void *obj) {
   return STATUS_SUCCESS;
 }
 
+/* The callers wait without a time-out for the GPU, and when the program ends, the command buffer
+ * that would signal the event may never be committed. So the wait goes on in steps, and ends with
+ * the program. The last step's result is the caller's, as that of a wait in one piece. */
 static NTSTATUS
 _MTLSharedEvent_waitUntilSignaledValue(void *obj) {
+  static const uint64_t step_ms = 250;
   struct unixcall_mtlsharedevent_waituntilsignaledvalue *params = obj;
-  bool timeout = [(id<MTLSharedEvent>)params->event waitUntilSignaledValue:params->value timeoutMS:params->timeout_ms];
-  params->ret_timeout = timeout;
+  id<MTLSharedEvent> event = (id<MTLSharedEvent>)params->event;
+  uint64_t left_ms = params->timeout_ms;
+  while (event && left_ms > step_ms && [event signaledValue] < params->value && !current_process_ends()) {
+    [event waitUntilSignaledValue:params->value timeoutMS:step_ms];
+    left_ms -= step_ms;
+  }
+  params->ret_timeout = [event waitUntilSignaledValue:params->value timeoutMS:left_ms < step_ms ? left_ms : step_ms];
   return STATUS_SUCCESS;
 }
 
