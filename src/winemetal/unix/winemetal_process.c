@@ -7,7 +7,14 @@
  * without this file. */
 
 #include <stdlib.h>
+#import <Metal/Metal.h>
 #include "winemetal_process.h"
+
+struct open_encoder {
+  struct open_encoder *next;
+  id<MTLCommandEncoder> encoder;
+  id<MTLCommandBuffer> cmdbuf;
+};
 
 struct winemetal_process *
 create_winemetal_process(void) {
@@ -62,4 +69,41 @@ remove_reference(uint64_t object) {
   unix_unfair_lock(&process->lock);
   change_references(process, object, -1);
   unix_unfair_unlock(&process->lock);
+}
+
+void
+add_open_encoder(uint64_t encoder, uint64_t cmdbuf) {
+  struct winemetal_process *process = current_process();
+  struct open_encoder *open;
+  if (!encoder || !(open = malloc(sizeof(*open))))
+    return;
+  open->encoder = [(id<MTLCommandEncoder>)encoder retain];
+  open->cmdbuf = [(id<MTLCommandBuffer>)cmdbuf retain];
+  unix_unfair_lock(&process->lock);
+  open->next = process->open_encoders;
+  process->open_encoders = open;
+  unix_unfair_unlock(&process->lock);
+}
+
+static void
+release_open_encoder(struct open_encoder *open) {
+  [open->encoder release];
+  [open->cmdbuf release];
+  free(open);
+}
+
+void
+remove_open_encoder(uint64_t encoder) {
+  struct winemetal_process *process = current_process();
+  struct open_encoder **link, *open;
+  unix_unfair_lock(&process->lock);
+  for (link = &process->open_encoders; (open = *link); link = &open->next) {
+    if (open->encoder == (id<MTLCommandEncoder>)encoder) {
+      *link = open->next;
+      break;
+    }
+  }
+  unix_unfair_unlock(&process->lock);
+  if (open)
+    release_open_encoder(open);
 }

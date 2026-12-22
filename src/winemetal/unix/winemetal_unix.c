@@ -444,6 +444,7 @@ static NTSTATUS
 _MTLCommandBuffer_blitCommandEncoder(void *obj) {
   struct unixcall_generic_obj_obj_ret *params = obj;
   params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle blitCommandEncoder];
+  add_open_encoder(params->ret, params->handle);
   return STATUS_SUCCESS;
 }
 
@@ -452,6 +453,7 @@ _MTLCommandBuffer_computeCommandEncoder(void *obj) {
   struct unixcall_generic_obj_uint64_obj_ret *params = obj;
   params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle
       computeCommandEncoderWithDispatchType:params->arg ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial];
+  add_open_encoder(params->ret, params->handle);
   return STATUS_SUCCESS;
 }
 
@@ -511,13 +513,21 @@ _MTLCommandBuffer_renderCommandEncoder(void *obj) {
   params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor];
 
   [descriptor release];
+  add_open_encoder(params->ret, params->handle);
   return STATUS_SUCCESS;
 }
 
 static NTSTATUS
 _MTLCommandEncoder_endEncoding(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
-  [(id<MTLCommandEncoder>)params->handle endEncoding];
+  /* held together like _NSObject_release */
+  __wine_unix_lock_enter();
+  @try {
+    [(id<MTLCommandEncoder>)params->handle endEncoding];
+    remove_open_encoder(params->handle);
+  } @finally {
+    __wine_unix_lock_leave();
+  }
   return STATUS_SUCCESS;
 }
 
@@ -3183,6 +3193,7 @@ _MTLCommandBuffer_blitCommandEncoderWithSampleBuffers(void *obj) {
   params->ret = (obj_handle_t)[cmdbuf blitCommandEncoderWithDescriptor:blit_desc];
 
   [blit_desc release];
+  add_open_encoder(params->ret, params->cmdbuf);
   return STATUS_SUCCESS;
 }
 
