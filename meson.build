@@ -1,5 +1,5 @@
 # Changed for Paneport on 2026-12-03: builds the Unix side for iOS as well (build-ios.txt), uses the host's 16 KiB pages on arm64, gives the ARM64X modules an entry point that leaves x18 alone, and links the C++ runtime into them.
-# Changed for Paneport on 2026-12-22: gives the 32-bit modules the 16 KiB pages of the ARM64 host that runs them.
+# Changed for Paneport on 2026-12-22: gives the 32-bit modules the 16 KiB pages of the ARM64 host that runs them, and asks for their linker maps.
 project('dxmt', ['c', 'cpp'], version : 'v0.1', meson_version: '>=1.3.0', default_options : [ 
   'cpp_std=c++20', 
   'warning_level=2', 
@@ -243,6 +243,10 @@ if dxmt_unix_native and cpu_family == 'aarch64'
   # libunwind.dll, which no Windows has.
   add_project_link_arguments('-nostartfiles', '-static', '-Wl,--file-alignment=4096', language: ['c', 'cpp'])
 endif
+
+# A module's linker map names every object of the toolchain that is in it. Paneport's build checks
+# the maps of the modules that it ships, and an x86-64 build is not one of them.
+link_maps = dxmt_unix_native and cpu_family != 'x86_64'
 
 subdir('libs')
 subdir('src')

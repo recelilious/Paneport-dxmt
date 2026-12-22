@@ -1,4 +1,5 @@
 # Changed for Paneport on 2026-12-03: adds dllcrt_win32.c and a linker map.
+# Changed for Paneport on 2026-12-22: writes the linker map of a 32-bit build too.
 d3d10core_res = wrc_generator.process('version.rc')
 
 d3d10core_src = [
@@ -6,7 +7,7 @@ d3d10core_src = [
 ]
 
 d3d10_ld_args      = ['-L' + windows_native_install_dir] # a nice trick to force relink
-if dllcrt_src != []
+if link_maps
   d3d10_ld_args += ['-Wl,-Map=' + join_paths(meson.current_build_dir(), 'd3d10core.map')]
 endif
 d3d10_link_depends = []
