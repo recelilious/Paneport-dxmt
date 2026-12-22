@@ -304,7 +304,8 @@ constant bool present_backbuffer_is_ms [[function_constant(kPresentFCIndex_Backb
 constant bool present_backbuffer_is_not_ms = !present_backbuffer_is_ms;
 constant bool present_gamma_enabled [[function_constant(kPresentFCIndex_GammaEnabled)]];
 
-constexpr sampler s(coord::normalized);
+// Changed for Paneport on 2026-12-22: an image of another size is stretched with bilinear filtering.
+constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
 constexpr sampler gamma_sampler(coord::normalized, filter::linear, address::clamp_to_edge);
 
 struct DXMTPresentMetadata {

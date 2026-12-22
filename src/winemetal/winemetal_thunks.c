@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-20: zeroes the parameter block of every unix call before it, so that a call that fails (it now returns STATUS_UNSUCCESSFUL on an Objective-C exception, and a release build drops the status) gives back zero or a null handle.
+// Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 #ifdef _WIN32
 #define WINEMETAL_API __declspec(dllexport)
 #else
@@ -566,7 +567,7 @@ MTLDevice_newTemporalScaler(obj_handle_t device, const struct WMTFXTemporalScale
 }
 
 WINEMETAL_API obj_handle_t
-MTLDevice_newSpatialScaler(obj_handle_t device, const struct WMTFXSpatialScalerInfo *info) {
+MTLDevice_newSpatialScaler(obj_handle_t device, struct WMTFXSpatialScalerInfo *info) {
   struct unixcall_mtldevice_newfxspatialscaler params = {0};
   params.device = device;
   WMT_MEMPTR_SET(params.info, info);

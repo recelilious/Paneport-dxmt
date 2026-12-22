@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-22: the spatial scaler reports the texture usages that it needs.
 #include "dxmt_scaler.hpp"
 
 namespace dxmt {
@@ -13,7 +14,7 @@ SpatialScaler::decRef() {
     delete this;
 }
 
-SpatialScaler::SpatialScaler(WMT::Device device, const WMTFXSpatialScalerInfo &info) {
+SpatialScaler::SpatialScaler(WMT::Device device, WMTFXSpatialScalerInfo &info) {
   scaler_ = device.newSpatialScaler(info);
   fence_ = device.newFence();
 };
