@@ -188,10 +188,15 @@ _MTLDevice_newBuffer(void *obj) {
   struct WMTBufferInfo *info = caller_pointer(obj, params->info.ptr);
   id<MTLBuffer> buffer;
   if (info->memory.ptr) {
-    buffer = [device newBufferWithBytesNoCopy:caller_pointer(obj, info->memory.ptr)
+    void *memory = caller_pointer(obj, info->memory.ptr);
+    buffer = [device newBufferWithBytesNoCopy:memory
                                        length:info->length
                                       options:to_metal_resource_options(info->options)
                                   deallocator:NULL];
+    /* Metal takes whole pages that one region of the address map covers. The caller goes on without a buffer. */
+    if (!buffer)
+      NSLog(@"[winemetal] Metal refused %#llx bytes at %#llx for a buffer", (unsigned long long)info->length,
+            (unsigned long long)(uintptr_t)memory);
   } else {
     buffer = [device newBufferWithLength:info->length options:to_metal_resource_options(info->options)];
     info->memory.ptr = [buffer storageMode] == MTLStorageModePrivate ? NULL : [buffer contents];
