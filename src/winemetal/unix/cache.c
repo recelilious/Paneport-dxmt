@@ -242,6 +242,14 @@ extern NSString* MTLGetShaderCachePath();
 int
 _WMTSetMetalShaderCachePath(void *obj) {
   struct unixcall_setmetalcachepath *params = obj;
+  // Metal has one such path for the whole Unix process, and each Windows process in it sets one as
+  // soon as it loads dxgi.dll. The first path stays, and serves the programs that come later too,
+  // so that the cache does not move under a program that uses it.
+  static atomic_flag placed = ATOMIC_FLAG_INIT;
+  if (atomic_flag_test_and_set(&placed)) {
+    params->ret_success = 1;
+    return 0;
+  }
   NSString *path = [[NSString alloc] initWithCString:params->path.ptr encoding:NSUTF8StringEncoding];
   NSString *resolved_path = resolve_cache_dir(path, false);
   MTLSetShaderCachePath(resolved_path);
