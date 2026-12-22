@@ -1,7 +1,15 @@
+// Changed for Paneport on 2026-12-22: serves several Windows processes that share one Unix process.
 #import <Foundation/Foundation.h>
+#include <stdatomic.h>
 #include "sqlite3.h"
 #define WINEMETAL_API
 #include "../winemetal_thunks.h"
+#ifndef DXMT_NATIVE
+#include "wine/unix_process.h"
+#else
+static inline void __wine_unix_lock_enter(void) {}
+static inline void __wine_unix_lock_leave(void) {}
+#endif
 
 @interface CacheReader : NSObject
 - (instancetype)initWithPath:(NSString *)path version:(uint64_t)version;
@@ -113,6 +121,9 @@ resolve_cache_dir(NSString *path, bool path_is_file) {
       NSLog(@"[CacheWriter] Failed to open file for locking %@", lockPath);
       return nil;
     }
+    // Counted, so that no thread leaves with a program that ends while it holds the lock, for
+    // which the next program would wait for ever.
+    __wine_unix_lock_enter();
     flock(fd, LOCK_EX);
 
     if (sqlite3_open_v2(
@@ -122,6 +133,7 @@ resolve_cache_dir(NSString *path, bool path_is_file) {
       NSLog(@"[CacheWriter] Failed to open DB: %s", sqlite3_errmsg(_db));
       flock(fd, LOCK_UN);
       close(fd);
+      __wine_unix_lock_leave();
       return nil;
     }
 
@@ -142,6 +154,7 @@ resolve_cache_dir(NSString *path, bool path_is_file) {
 
     flock(fd, LOCK_UN);
     close(fd);
+    __wine_unix_lock_leave();
 
     NSString *sqlSet = [NSString stringWithFormat:@"INSERT OR REPLACE INTO %@ (key, value) VALUES (?, ?);", tableName];
     if (sqlite3_prepare_v2(_db, sqlSet.UTF8String, -1, &_stmt, NULL) != SQLITE_OK) {
