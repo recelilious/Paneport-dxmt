@@ -11,6 +11,7 @@
 #include <stdint.h>
 #define WINEMETAL_API
 #include "../winemetal_thunks.h"
+#include "caller_pointer.h"
 #include "iosdrv_metal.h"
 #include "winemetal_ios.h"
 
@@ -83,7 +84,7 @@ _WMTGetSecondaryDisplayId(void *obj) {
 NTSTATUS
 _WMTGetDisplayDescription(void *obj) {
   struct unixcall_generic_obj_ptr_noret *params = obj;
-  struct WMTDisplayDescription *desc = params->arg.ptr;
+  struct WMTDisplayDescription *desc = caller_pointer(obj, params->arg.ptr);
   *desc = (struct WMTDisplayDescription){
       .red_primaries = {0.64f, 0.33f},
       .blue_primaries = {0.15f, 0.06f},
@@ -99,7 +100,7 @@ _WMTGetDisplayDescription(void *obj) {
 NTSTATUS
 _MetalLayer_getEDRValue(void *obj) {
   struct unixcall_generic_obj_ptr_noret *params = obj;
-  struct WMTEDRValue *value = params->arg.ptr;
+  struct WMTEDRValue *value = caller_pointer(obj, params->arg.ptr);
   value->maximum_edr_color_component_value = 1.0f;
   value->maximum_potential_edr_color_component_value = 1.0f;
   return STATUS_SUCCESS;
