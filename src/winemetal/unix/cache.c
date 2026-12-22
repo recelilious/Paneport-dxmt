@@ -4,12 +4,7 @@
 #include "sqlite3.h"
 #define WINEMETAL_API
 #include "../winemetal_thunks.h"
-#ifndef DXMT_NATIVE
-#include "wine/unix_process.h"
-#else
-static inline void __wine_unix_lock_enter(void) {}
-static inline void __wine_unix_lock_leave(void) {}
-#endif
+#include "winemetal_process.h"
 
 @interface CacheReader : NSObject
 - (instancetype)initWithPath:(NSString *)path version:(uint64_t)version;

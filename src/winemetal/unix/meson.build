@@ -1,7 +1,8 @@
 # Changed for Paneport on 2026-12-03: builds for iOS, and holds the library of DXMT's own Metal functions.
-# Changed for Paneport on 2026-12-22: finds wine/unix_process.h, a header of Paneport's Wine fork.
+# Changed for Paneport on 2026-12-22: finds wine/unix_process.h, a header of Paneport's Wine fork, and builds winemetal_process.c.
 winemetal_unix_src = [
   'winemetal_unix.c',
+  'winemetal_process.c',
   'cache.c',
 ]
 
