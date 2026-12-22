@@ -1,10 +1,12 @@
 // Changed for Paneport on 2026-12-03: keeps the latest GPU end time without a thread_local variable.
+// Changed for Paneport on 2026-12-22: the results that a 32-bit build shares with the CPU fill whole pages.
 #pragma once
 
 #include <atomic>
 
 #include "Metal.hpp"
 #include "rc/util_rc_ptr.hpp"
+#include "util_math.hpp"
 #include "wsi_platform.hpp"
 #include <atomic>
 #include <cassert>
@@ -169,10 +171,11 @@ public:
       queries(queries) {
         visibility_result_heap_info.options = WMTResourceHazardTrackingModeUntracked;
         visibility_result_heap_info.memory.set(nullptr);
-#ifdef __i386__
-        visibility_result_heap_info.memory.set(wsi::aligned_malloc(num_results * sizeof(uint64_t), DXMT_PAGE_SIZE));
-#endif
         visibility_result_heap_info.length = num_results * sizeof(uint64_t);
+#ifdef __i386__
+        visibility_result_heap_info.length = align(visibility_result_heap_info.length, DXMT_PAGE_SIZE);
+        visibility_result_heap_info.memory.set(wsi::aligned_malloc(visibility_result_heap_info.length, DXMT_PAGE_SIZE));
+#endif
         visibility_result_heap = device.newBuffer(visibility_result_heap_info);
       }
   ~VisibilityResultReadback() {

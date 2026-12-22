@@ -1,4 +1,5 @@
 # Changed for Paneport on 2026-12-03: builds the Unix side for iOS as well (build-ios.txt), uses the host's 16 KiB pages on arm64, gives the ARM64X modules an entry point that leaves x18 alone, and links the C++ runtime into them.
+# Changed for Paneport on 2026-12-22: gives the 32-bit modules the 16 KiB pages of the ARM64 host that runs them.
 project('dxmt', ['c', 'cpp'], version : 'v0.1', meson_version: '>=1.3.0', default_options : [ 
   'cpp_std=c++20', 
   'warning_level=2', 
@@ -157,8 +158,9 @@ if dxmt_debug
 add_project_arguments('-DDXMT_DEBUG=1', language: 'cpp')
 endif
 
-# Metal takes memory without a copy only at the page size of the host, 16 KiB on arm64.
-add_project_arguments('-DDXMT_PAGE_SIZE=' + (cpu_family == 'aarch64' ? '16384' : '4096'), language: 'cpp')
+# Metal takes memory without a copy only at the page size of the host, 16 KiB on arm64. The 32-bit
+# modules run on such a host too, under an emulator. An x86-64 host takes the larger size as well.
+add_project_arguments('-DDXMT_PAGE_SIZE=' + (cpu_family == 'x86_64' ? '4096' : '16384'), language: 'cpp')
 
 dxmt_version = vcs_tag(
   command: ['git', 'describe', '--always'],
