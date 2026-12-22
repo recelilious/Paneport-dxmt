@@ -3,6 +3,7 @@
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
 // Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C and C++ exceptions of every unix call.
 // Changed for Paneport on 2026-12-22: finds the memory of a 32-bit caller through caller_pointer.h.
+// Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 #include <stdatomic.h>
 #include <dlfcn.h>
 #include <TargetConditionals.h>
@@ -1531,14 +1532,18 @@ static NTSTATUS
 _MTLDevice_newSpatialScaler(void *obj) {
   struct unixcall_mtldevice_newfxspatialscaler *params = obj;
   MTLFXSpatialScalerDescriptor *desc = [[MTLFXSpatialScalerDescriptor alloc] init];
-  const struct WMTFXSpatialScalerInfo *info = caller_pointer(obj, params->info.ptr);
+  struct WMTFXSpatialScalerInfo *info = caller_pointer(obj, params->info.ptr);
   desc.colorTextureFormat = to_metal_pixel_format(info->color_format);
   desc.outputTextureFormat = to_metal_pixel_format(info->output_format);
   desc.inputWidth = info->input_width;
   desc.inputHeight = info->input_height;
   desc.outputWidth = info->output_width;
   desc.outputHeight = info->output_height;
-  params->ret = (obj_handle_t)[desc newSpatialScalerWithDevice:(id<MTLDevice>)params->device];
+  desc.colorProcessingMode = (MTLFXSpatialScalerColorProcessingMode)info->color_processing;
+  id<MTLFXSpatialScaler> scaler = [desc newSpatialScalerWithDevice:(id<MTLDevice>)params->device];
+  info->color_usage = scaler ? (uint32_t)scaler.colorTextureUsage : 0;
+  info->output_usage = scaler ? (uint32_t)scaler.outputTextureUsage : 0;
+  params->ret = (obj_handle_t)scaler;
   [desc release];
   return STATUS_SUCCESS;
 }

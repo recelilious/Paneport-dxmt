@@ -1,5 +1,6 @@
 
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
+// Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 #ifndef __WINEMETAL_THUNKS_H
 #define __WINEMETAL_THUNKS_H
 
@@ -207,7 +208,7 @@ struct unixcall_mtldevice_newfxtemporalscaler {
 
 struct unixcall_mtldevice_newfxspatialscaler {
   obj_handle_t device;
-  struct WMTConstMemoryPointer info;
+  struct WMTMemoryPointer info;
   obj_handle_t ret;
 };
 

@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
+// Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 #ifndef _WINEMETAL_H
 #define _WINEMETAL_H
 
@@ -1711,6 +1712,13 @@ struct WMTFXTemporalScalerInfo {
   bool requires_synchronous_initialization;
 };
 
+/* The values of MTLFXSpatialScalerColorProcessingMode. */
+enum WMTFXSpatialScalerColorProcessing : uint32_t {
+  WMTFXSpatialScalerColorPerceptual = 0,
+  WMTFXSpatialScalerColorLinear = 1,
+  WMTFXSpatialScalerColorHDR = 2,
+};
+
 struct WMTFXSpatialScalerInfo {
   enum WMTPixelFormat color_format;
   enum WMTPixelFormat output_format;
@@ -1718,11 +1726,14 @@ struct WMTFXSpatialScalerInfo {
   uint32_t input_height;
   uint32_t output_width;
   uint32_t output_height;
+  enum WMTFXSpatialScalerColorProcessing color_processing;
+  uint32_t color_usage;  // out: the WMTTextureUsage bits that the input texture needs
+  uint32_t output_usage; // out: the WMTTextureUsage bits that the output texture needs
 };
 
 WINEMETAL_API obj_handle_t MTLDevice_newTemporalScaler(obj_handle_t device, const struct WMTFXTemporalScalerInfo *info);
 
-WINEMETAL_API obj_handle_t MTLDevice_newSpatialScaler(obj_handle_t device, const struct WMTFXSpatialScalerInfo *info);
+WINEMETAL_API obj_handle_t MTLDevice_newSpatialScaler(obj_handle_t device, struct WMTFXSpatialScalerInfo *info);
 
 struct WMTFXTemporalScalerProps {
   uint32_t input_content_width;
