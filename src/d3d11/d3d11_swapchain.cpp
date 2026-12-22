@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-03: a swapchain without a view fails instead of ending the process.
+// Changed for Paneport on 2026-12-22: spatial upscaling to the size of the screen, with a fallback where MetalFX cannot scale.
 #include "d3d11_swapchain.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
@@ -26,6 +27,7 @@
 #include "dxmt_presenter.hpp"
 #include <atomic>
 #include <cfloat>
+#include <cstdio>
 #include <format>
 
 /**
@@ -138,7 +140,19 @@ public:
     layer_weak_ = layer;
 
     if constexpr (EnableMetalFX) {
-      scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);
+      // The size of the screen in its own pixels, which stays right where a factor is a pixel off.
+      auto screen = Config::getInstance().getOption<std::string>("d3d11.metalSpatialUpscaleSize");
+      unsigned int width = 0, height = 0;
+      char rest = 0;
+      if (!screen.empty() && std::sscanf(screen.c_str(), "%5ux%5u%c", &width, &height, &rest) == 2 && width &&
+          height && width <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION && height <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
+        screen_width_ = width;
+        screen_height_ = height;
+      } else {
+        if (!screen.empty())
+          WARN("MetalFX: d3d11.metalSpatialUpscaleSize is not a size such as 2622x1206: ", screen);
+        scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);
+      }
     }
 
     presenter = Rc(new Presenter(pDevice->GetMTLDevice(), layer_weak_,
@@ -490,6 +504,8 @@ public:
         desc_.Format = Format;
     }
 
+    UpdateOutputSize();
+
     backbuffer_ = nullptr;
     if (desc_.Width == 0 || desc_.Height == 0) {
       backbuffer_desc_.Width = 1;
@@ -512,26 +528,8 @@ public:
     backbuffer_->AddRefPrivate();
     backbuffer_->Release();
 
-    if constexpr (EnableMetalFX) {
-      D3D11_TEXTURE2D_DESC1 upscaled_desc_ = backbuffer_desc_;
-      upscaled_desc_.Height *= scale_factor;
-      upscaled_desc_.Width *= scale_factor;
-      upscaled_backbuffer_ = nullptr;
-      if (FAILED(dxmt::CreateDeviceTexture2D(
-              device_, &upscaled_desc_, nullptr, reinterpret_cast<ID3D11Texture2D1 **>(&upscaled_backbuffer_)
-          )))
-        return E_FAIL;
-
-      WMTFXSpatialScalerInfo info;
-      info.input_height = desc_.Height;
-      info.input_width = desc_.Width;
-      info.output_height = desc_.Height * scale_factor;
-      info.output_width = desc_.Width * scale_factor;
-      info.color_format = backbuffer_->texture()->pixelFormat();
-      info.output_format =upscaled_backbuffer_->texture()->pixelFormat();
-      metalfx_scaler = new SpatialScaler(device_->GetMTLDevice(), info);
-      D3D11_ASSERT(metalfx_scaler && "otherwise metalfx failed to initialize");
-    }
+    if constexpr (EnableMetalFX)
+      CreateSpatialScaler();
 
     return S_OK;
   };
@@ -584,11 +582,100 @@ public:
                               : colorspace_,
                           LayerSupportEDR());
     if (presenter->changeLayerProperties(
-            ConvertSwapChainFormat(desc_.Format), target_color_space, desc_.Width * scale_factor,
-            desc_.Height * scale_factor, desc_.SampleDesc.Count
+            ConvertSwapChainFormat(desc_.Format), target_color_space, output_width_, output_height_,
+            desc_.SampleDesc.Count
         ))
       device_context_->WaitUntilGPUIdle();
   };
+
+  // The size of the drawables: that of the back buffer, or with spatial upscaling the size that the
+  // finished image is scaled to. The program never sees it: its back buffer, its window and the
+  // monitor keep their sizes.
+  void UpdateOutputSize() {
+    output_width_ = desc_.Width;
+    output_height_ = desc_.Height;
+    if constexpr (EnableMetalFX) {
+      // The presenter reads a multisampled back buffer sample by sample at its own size, so the
+      // layer scales that image, as it does without upscaling.
+      if (desc_.Width == 0 || desc_.Height == 0 || desc_.SampleDesc.Count > 1)
+        return;
+      if (screen_width_ && screen_height_) {
+        UINT width = screen_width_, height = screen_height_;
+        UINT monitor_width = 0, monitor_height = 0;
+        wsi::getMonitorClientSize(wsi::getWindowMonitor(hWnd), &monitor_width, &monitor_height);
+        // The option names the screen once, and the device may have turned since.
+        if (monitor_width && monitor_height && (monitor_width > monitor_height) != (width > height))
+          std::swap(width, height);
+        output_width_ = std::max(width, desc_.Width);
+        output_height_ = std::max(height, desc_.Height);
+      } else {
+        output_width_ = desc_.Width * scale_factor;
+        output_height_ = desc_.Height * scale_factor;
+      }
+    }
+  }
+
+  // Makes the scaler from the back buffer to the output size and the texture that it writes. Where
+  // MetalFX cannot scale, there is no scaler, and the presenter's own pass stretches the back buffer
+  // into the drawable, which has the output size either way.
+  void CreateSpatialScaler() {
+    metalfx_scaler = nullptr;
+    upscaled_backbuffer_ = nullptr;
+    if (desc_.Width == 0 || desc_.Height == 0)
+      return;
+
+    const char *problem = nullptr;
+    if (desc_.SampleDesc.Count > 1) {
+      problem = "the back buffer is multisampled";
+    } else if (output_width_ == backbuffer_desc_.Width && output_height_ == backbuffer_desc_.Height) {
+      problem = "the back buffer already has the size of the output";
+    } else if (!device_->GetMTLDevice().supportsFXSpatialScaler()) {
+      problem = "the device has no spatial scaler";
+    } else {
+      WMTFXSpatialScalerInfo info = {};
+      info.input_width = backbuffer_desc_.Width;
+      info.input_height = backbuffer_desc_.Height;
+      info.output_width = output_width_;
+      info.output_height = output_height_;
+      info.color_format = backbuffer_->texture()->pixelFormat();
+      info.output_format = info.color_format;
+      // What a shader reads from the texture: an sRGB format gives linear values, and a float
+      // format values above 1.
+      info.color_processing = desc_.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? WMTFXSpatialScalerColorHDR
+                              : Is_sRGBVariant(info.color_format)            ? WMTFXSpatialScalerColorLinear
+                                                                             : WMTFXSpatialScalerColorPerceptual;
+      Rc<SpatialScaler> scaler = new SpatialScaler(device_->GetMTLDevice(), info);
+
+      D3D11_TEXTURE2D_DESC1 upscaled_desc = backbuffer_desc_;
+      upscaled_desc.Width = output_width_;
+      upscaled_desc.Height = output_height_;
+      upscaled_desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+      if (info.output_usage & WMTTextureUsageShaderWrite)
+        upscaled_desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+
+      if (!scaler->scaler()) {
+        problem = "MetalFX made no scaler for these sizes and this format";
+      } else if (info.color_usage & ~(uint32_t)backbuffer_->texture()->usage()) {
+        problem = "the back buffer lacks a usage that the scaler needs";
+      } else if (FAILED(dxmt::CreateDeviceTexture2D(
+                     device_, &upscaled_desc, nullptr, reinterpret_cast<ID3D11Texture2D1 **>(&upscaled_backbuffer_)
+                 ))) {
+        problem = "the output texture cannot be made";
+        upscaled_backbuffer_ = nullptr;
+      } else if (info.output_usage & ~(uint32_t)upscaled_backbuffer_->texture()->usage()) {
+        problem = "the output texture lacks a usage that the scaler needs";
+        upscaled_backbuffer_ = nullptr;
+      } else {
+        metalfx_scaler = scaler;
+      }
+    }
+
+    auto sizes = str::format(desc_.Width, "x", desc_.Height, " to ", output_width_, "x", output_height_);
+    if (problem)
+      WARN("MetalFX: no spatial scaler, ", sizes, ": ", problem);
+    else
+      Logger::info(str::format("MetalFX: spatial scaler, ", sizes));
+  }
 
   HRESULT GetOutputFromMonitor(
           HMONITOR                  Monitor,
@@ -777,7 +864,11 @@ public:
       auto output = static_cast<MTLDXGIOutput *>(target_.ptr());
       presenter->changeGammaRamp(output->GetGammaRamp());
     }
-    if constexpr (EnableMetalFX) {
+    bool upscaled_present = false;
+    if constexpr (EnableMetalFX)
+      upscaled_present = bool(metalfx_scaler);
+    if (upscaled_present) {
+      if constexpr (EnableMetalFX) {
       chunk->emitcc([
         this, vsync_duration, backbuffer = backbuffer_->texture(),
         sync_state = SyncFrame(++presentation_count_),
@@ -795,6 +886,7 @@ public:
         ReleaseSemaphore(present_semaphore_, 1, nullptr);
         this->UpdateStatistics(ctx.queue().statistics, ctx.currentFrameId());
       });
+      }
     } else {
       chunk->emitcc([
         this, vsync_duration, state = presenter->synchronizeLayerProperties(),
@@ -1089,6 +1181,10 @@ private:
   std::conditional<EnableMetalFX, Rc<SpatialScaler>, std::monostate>::type metalfx_scaler;
   std::conditional<EnableMetalFX, Com<D3D11ResourceCommon>, std::monostate>::type upscaled_backbuffer_;
   float scale_factor = 1.0;
+  UINT screen_width_ = 0; // of d3d11.metalSpatialUpscaleSize, 0 without it
+  UINT screen_height_ = 0;
+  UINT output_width_ = 0; // of the drawables
+  UINT output_height_ = 0;
 };
 
 HRESULT
@@ -1130,14 +1226,11 @@ CreateSwapChain(
     return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
   }
   if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "1") {
-    if (pDevice->GetMTLDevice().supportsFXSpatialScaler()) {
-      *ppSwapChain = new MTLD3D11SwapChain<true>(
-          pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc, native_view, layer
-      );
-      return S_OK;
-    } else {
-      WARN("MetalFX spatial scaler is not supported on this device");
-    }
+    // Without MetalFX the swapchain stretches the image itself, so that the output has one size.
+    *ppSwapChain = new MTLD3D11SwapChain<true>(
+        pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc, native_view, layer
+    );
+    return S_OK;
   }
   *ppSwapChain = new MTLD3D11SwapChain<false>(
       pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc, native_view, layer

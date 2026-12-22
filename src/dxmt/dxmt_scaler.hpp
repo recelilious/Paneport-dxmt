@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-22: the spatial scaler reports the texture usages that it needs.
 #pragma once
 
 #include "Metal.hpp"
@@ -10,7 +11,7 @@ public:
   void incRef();
   void decRef();
 
-  SpatialScaler(WMT::Device device, const WMTFXSpatialScalerInfo &info);
+  SpatialScaler(WMT::Device device, WMTFXSpatialScalerInfo &info);
 
   WMT::FXSpatialScaler scaler() {
     return scaler_;

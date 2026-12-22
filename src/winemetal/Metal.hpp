@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
+// Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 #pragma once
 
 #include "./winemetal.h"
@@ -966,7 +967,7 @@ public:
   }
 
   Reference<FXSpatialScaler>
-  newSpatialScaler(const WMTFXSpatialScalerInfo &info) {
+  newSpatialScaler(WMTFXSpatialScalerInfo &info) {
     return Reference<FXSpatialScaler>(MTLDevice_newSpatialScaler(handle, &info));
   }
 
