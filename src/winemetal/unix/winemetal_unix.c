@@ -3,6 +3,7 @@
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
 // Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
 // Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C and C++ exceptions of every unix call.
+// Changed for Paneport on 2026-12-22 and 2026-12-23: lists the event listeners of each Windows process, whose end stops their threads and the waits for shared events and command buffers, and what it holds of Metal and of the shader converter, which its end gives back.
 // Changed for Paneport on 2026-12-22: finds the memory of a 32-bit caller through caller_pointer.h.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 #include <stdatomic.h>
@@ -29,10 +30,12 @@
 #include "caller_pointer.h"
 #include "dxmt_command.h"
 #include "iosdrv_metal.h"
+#include "winemetal_process.h"
 
 typedef int NTSTATUS;
 #define STATUS_SUCCESS 0
 #define STATUS_UNSUCCESSFUL 0xC0000001
+#define STATUS_NO_MEMORY 0xC0000017
 
 #if TARGET_OS_IPHONE
 #include "winemetal_ios.h"
@@ -59,13 +62,18 @@ execute_on_main(dispatch_block_t block) {
 
 static NTSTATUS
 _NSObject_retain(void *obj) {
-  [*(NSObject **)obj retain];
+  obj_handle_t handle = *(obj_handle_t *)obj;
+  [(NSObject *)handle retain];
+  add_references(handle, 0);
   return STATUS_SUCCESS;
 }
 
 static NTSTATUS
 _NSObject_release(void *obj) {
-  [*(NSObject **)obj release];
+  obj_handle_t handle = *(obj_handle_t *)obj;
+  /* The count comes first: once the object is gone, another may have its address. */
+  remove_reference(handle);
+  [(NSObject *)handle release];
   return STATUS_SUCCESS;
 }
 
@@ -144,14 +152,19 @@ _MTLCommandQueue_commandBuffer(void *obj) {
 static NTSTATUS
 _MTLCommandBuffer_commit(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
+  add_command_buffer(params->handle);
   [(id<MTLCommandBuffer>)params->handle commit];
   return STATUS_SUCCESS;
 }
 
+/* The GPU never completes a command buffer that waits for a value of an event which only an ended
+ * thread would have signaled. Metal's own wait would keep the calling thread for good then, and with it
+ * all that its program left, the event too. */
 static NTSTATUS
 _MTLCommandBuffer_waitUntilCompleted(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
-  [(id<MTLCommandBuffer>)params->handle waitUntilCompleted];
+  if (!wait_for_command_buffer(params->handle))
+    [(id<MTLCommandBuffer>)params->handle waitUntilCompleted];
   return STATUS_SUCCESS;
 }
 
@@ -438,6 +451,7 @@ static NTSTATUS
 _MTLCommandBuffer_blitCommandEncoder(void *obj) {
   struct unixcall_generic_obj_obj_ret *params = obj;
   params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle blitCommandEncoder];
+  add_open_encoder(params->ret, params->handle);
   return STATUS_SUCCESS;
 }
 
@@ -446,6 +460,7 @@ _MTLCommandBuffer_computeCommandEncoder(void *obj) {
   struct unixcall_generic_obj_uint64_obj_ret *params = obj;
   params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle
       computeCommandEncoderWithDispatchType:params->arg ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial];
+  add_open_encoder(params->ret, params->handle);
   return STATUS_SUCCESS;
 }
 
@@ -505,6 +520,7 @@ _MTLCommandBuffer_renderCommandEncoder(void *obj) {
   params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor];
 
   [descriptor release];
+  add_open_encoder(params->ret, params->handle);
   return STATUS_SUCCESS;
 }
 
@@ -512,6 +528,7 @@ static NTSTATUS
 _MTLCommandEncoder_endEncoding(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
   [(id<MTLCommandEncoder>)params->handle endEncoding];
+  remove_open_encoder(params->handle);
   return STATUS_SUCCESS;
 }
 
@@ -1864,6 +1881,40 @@ _ReleaseMetalView(void *obj) {
 
 #endif
 
+#ifndef DXMT_NATIVE
+
+/* What the shader converter makes is no object of Metal, and counts on its own. Every call below
+ * goes through these macros, which note what it made for the program, or that the program gave it
+ * back. An error comes only from a call that failed, and only when the caller asked for it. */
+static int
+note_converted(int failed, void **made, converted_destroy_t *destroy, void **error) {
+  if (!failed)
+    add_converted(*made, destroy);
+  else if (error)
+    add_converted(*error, SM50FreeError);
+  return failed;
+}
+
+#define NOTE_BITCODE(call, bitcode, error) note_converted(call, bitcode, SM50DestroyBitcode, error)
+
+#define SM50Initialize(bytecode, size, shader, reflection, error)                                                      \
+  note_converted(SM50Initialize(bytecode, size, shader, reflection, error), shader, SM50Destroy, error)
+#define SM50Compile(shader, args, name, bitcode, error)                                                                \
+  NOTE_BITCODE(SM50Compile(shader, args, name, bitcode, error), bitcode, error)
+#define SM50CompileTessellationPipelineHull(vertex, hull, args, name, bitcode, error)                                  \
+  NOTE_BITCODE(SM50CompileTessellationPipelineHull(vertex, hull, args, name, bitcode, error), bitcode, error)
+#define SM50CompileTessellationPipelineDomain(hull, domain, args, name, bitcode, error)                                \
+  NOTE_BITCODE(SM50CompileTessellationPipelineDomain(hull, domain, args, name, bitcode, error), bitcode, error)
+#define SM50CompileGeometryPipelineVertex(vertex, geometry, args, name, bitcode, error)                                \
+  NOTE_BITCODE(SM50CompileGeometryPipelineVertex(vertex, geometry, args, name, bitcode, error), bitcode, error)
+#define SM50CompileGeometryPipelineGeometry(vertex, geometry, args, name, bitcode, error)                              \
+  NOTE_BITCODE(SM50CompileGeometryPipelineGeometry(vertex, geometry, args, name, bitcode, error), bitcode, error)
+#define SM50Destroy(shader) (remove_converted(shader), SM50Destroy(shader))
+#define SM50DestroyBitcode(bitcode) (remove_converted(bitcode), SM50DestroyBitcode(bitcode))
+#define SM50FreeError(error) (remove_converted(error), SM50FreeError(error))
+
+#endif
+
 static NTSTATUS
 thunk_SM50Initialize(void *args) {
   struct sm50_initialize_params *params = args;
@@ -2695,10 +2746,75 @@ _MTLSharedEvent_signalValue(void *obj) {
 
 #ifndef DXMT_NATIVE
 
-typedef struct {
-  _Atomic(CFRunLoopRef) runloop_ref;
+/* The run loop of a program's thread, which sets the program's events for a D3D device. Metal calls
+ * a notification on a thread of its own, which is no Windows thread. The notification retains the
+ * listener, so it may come after the device's end, and even after the program's. */
+@interface WMTSharedEventListener : NSObject {
+@public
+  WMTSharedEventListener *next; /* in the list of its process */
   MTLSharedEventListener *shared_listener;
-} *shared_event_listener_t;
+  _Atomic(CFRunLoopRef) runloop_ref; /* NULL until the thread has come */
+  CFRunLoopSourceRef stop_source;    /* ends the run loop */
+  CFMutableArrayRef events;          /* the handles to set, for the run loop's thread alone */
+  _Atomic(bool) stopped;
+  bool started;   /* the thread has come */
+  bool running;   /* the thread uses the listener, and releases it if the device has let go of it */
+  bool destroyed; /* the device has let go of it */
+}
+@end
+
+@implementation WMTSharedEventListener
+- (void)dealloc {
+  CFRunLoopRef runloop = atomic_load_explicit(&runloop_ref, memory_order_acquire);
+  if (stop_source)
+    CFRelease(stop_source);
+  if (events)
+    CFRelease(events);
+  if (runloop)
+    CFRelease(runloop);
+  [shared_listener release];
+  [super dealloc];
+}
+@end
+
+typedef WMTSharedEventListener *shared_event_listener_t;
+
+/* It guards the lists of all processes, and the listeners in them. A program that ends releases no
+ * device, and a listener's thread would stay in its run loop, and keep the program's memory with it. */
+static pthread_mutex_t listeners_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static bool
+current_process_ends(void) {
+  return atomic_load_explicit(&current_process()->ends, memory_order_acquire);
+}
+
+static void
+stop_current_run_loop(void *info) {
+  CFRunLoopStop(CFRunLoopGetCurrent());
+}
+
+/* The mutex is held. A stop from here could come before the thread has entered its run loop, which
+ * would then run on. A source that was signaled is still ready to fire when the run loop starts. */
+static void
+stop_listener(shared_event_listener_t q) {
+  atomic_store_explicit(&q->stopped, true, memory_order_release);
+  if (q->running) {
+    CFRunLoopSourceSignal(q->stop_source);
+    CFRunLoopWakeUp(atomic_load_explicit(&q->runloop_ref, memory_order_relaxed));
+  }
+}
+
+/* Takes a listener off the list of the calling thread's process, and gives it up. The mutex is held. */
+static void
+release_listener(shared_event_listener_t q) {
+  shared_event_listener_t *link = &current_process()->listeners;
+  while (*link && *link != q)
+    link = &(*link)->next;
+  if (*link) {
+    *link = q->next;
+    [q release];
+  }
+}
 
 extern NTSTATUS NtSetEvent(void *handle, void *prev_state);
 
@@ -2711,18 +2827,27 @@ _MTLSharedEvent_setWin32EventAtValue(void *obj) {
       notifyListener:q->shared_listener
              atValue:params->value
                block:^(id<MTLSharedEvent> _e, uint64_t _v) {
-                 // NOTE: must ensure no more notification comes after listener been destroyed.
-                 while (!atomic_load_explicit(&q->runloop_ref, memory_order_acquire)) {
+                 CFRunLoopRef runloop;
+                 CFMutableArrayRef events;
+                 while (!(runloop = atomic_load_explicit(&q->runloop_ref, memory_order_acquire))) {
+                   if (atomic_load_explicit(&q->stopped, memory_order_acquire))
+                     return;
 #if defined(__x86_64__)
                    _mm_pause();
 #elif defined(__aarch64__)
           __asm__ __volatile__("yield");
 #endif
                  }
-                 CFRunLoopPerformBlock(q->runloop_ref, kCFRunLoopCommonModes, ^{
-                   NtSetEvent(nt_event_handle, NULL);
+                 /* A thread that has been ended leaves in NtSetEvent, and must not do so inside of the
+                  * run loop. So the block only notes the event. It takes the array, because it would
+                  * retain the listener: a block that comes too late stays in the run loop, which the
+                  * listener retains. */
+                 events = q->events;
+                 CFRunLoopPerformBlock(runloop, kCFRunLoopCommonModes, ^{
+                   CFArrayAppendValue(events, nt_event_handle);
+                   CFRunLoopStop(CFRunLoopGetCurrent());
                  });
-                 CFRunLoopWakeUp(q->runloop_ref);
+                 CFRunLoopWakeUp(runloop);
                }];
   return STATUS_SUCCESS;
 }
@@ -2731,24 +2856,56 @@ static NTSTATUS
 _SharedEventListener_start(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
   shared_event_listener_t q = (shared_event_listener_t)params->handle;
-  CFRunLoopRef uninited = NULL;
-  if (q && atomic_compare_exchange_strong(&q->runloop_ref, &uninited, CFRunLoopGetCurrent())) {
-    /* Add a dummy source so the runloop stays running */
-    CFRunLoopSourceContext source_context = {0};
-    CFRunLoopSourceRef source = CFRunLoopSourceCreate(NULL, 0, &source_context);
-    CFRunLoopAddSource(q->runloop_ref, source, kCFRunLoopCommonModes);
-    CFRunLoopRun();
+  bool run = false;
+  if (!q)
+    return STATUS_SUCCESS;
+  unix_mutex_lock(&listeners_mutex);
+  if (!q->started) {
+    q->started = true;
+    if (q->destroyed) {
+      release_listener(q);
+    } else if (!atomic_load_explicit(&q->stopped, memory_order_relaxed)) {
+      /* This source also keeps the run loop running, which ends when it has none. */
+      CFRunLoopSourceContext source_context = {.perform = stop_current_run_loop};
+      CFRunLoopRef runloop = (CFRunLoopRef)CFRetain(CFRunLoopGetCurrent());
+      q->stop_source = CFRunLoopSourceCreate(NULL, 0, &source_context);
+      CFRunLoopAddSource(runloop, q->stop_source, kCFRunLoopCommonModes);
+      q->events = CFArrayCreateMutable(NULL, 0, NULL);
+      atomic_store_explicit(&q->runloop_ref, runloop, memory_order_release);
+      q->running = true;
+      run = true;
+    }
   }
+  unix_mutex_unlock(&listeners_mutex);
+  if (!run)
+    return STATUS_SUCCESS;
+  do {
+    CFRunLoopRun();
+    for (CFIndex i = 0; i < CFArrayGetCount(q->events); i++)
+      NtSetEvent((void *)CFArrayGetValueAtIndex(q->events, i), NULL);
+    CFArrayRemoveAllValues(q->events);
+  } while (!atomic_load_explicit(&q->stopped, memory_order_acquire));
+  unix_mutex_lock(&listeners_mutex);
+  q->running = false;
+  if (q->destroyed)
+    release_listener(q);
+  unix_mutex_unlock(&listeners_mutex);
   return STATUS_SUCCESS;
 }
 
 static NTSTATUS
 _SharedEventListener_create(void *obj) {
   struct unixcall_generic_obj_ret *params = obj;
-  shared_event_listener_t q = malloc(sizeof(*q));
+  struct winemetal_process *process = current_process();
+  shared_event_listener_t q = [[WMTSharedEventListener alloc] init];
   if (q) {
-    q->runloop_ref = NULL;
     q->shared_listener = [[MTLSharedEventListener alloc] init];
+    unix_mutex_lock(&listeners_mutex);
+    q->next = process->listeners;
+    process->listeners = q;
+    if (atomic_load_explicit(&process->ends, memory_order_relaxed))
+      stop_listener(q);
+    unix_mutex_unlock(&listeners_mutex);
   }
   params->ret = (obj_handle_t)q;
   return STATUS_SUCCESS;
@@ -2758,17 +2915,65 @@ static NTSTATUS
 _SharedEventListener_destroy(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
   shared_event_listener_t q = (shared_event_listener_t)params->handle;
-  if (q && q->runloop_ref) {
-    CFRunLoopStop(q->runloop_ref);
-    q->runloop_ref = NULL;
-    [q->shared_listener release];
-    q->shared_listener = nil;
-    free(q);
-  }
+  if (!q)
+    return STATUS_SUCCESS;
+  unix_mutex_lock(&listeners_mutex);
+  stop_listener(q);
+  q->destroyed = true;
+  /* A thread that has yet to come with the handle, or to leave the run loop, releases the listener
+   * itself. If it is ended before that, the listener stays until the program's end. */
+  if (q->started && !q->running)
+    release_listener(q);
+  unix_mutex_unlock(&listeners_mutex);
   return STATUS_SUCCESS;
 }
 
+/* ntdll calls this once for each Windows process that loads the module. */
+int
+__wine_unix_process_init(struct unix_process *process) {
+  struct winemetal_process *state = create_winemetal_process();
+  if (!state)
+    return STATUS_NO_MEMORY;
+  process->libs[UNIX_PROCESS_WINEMETAL] = state;
+  return STATUS_SUCCESS;
+}
+
+/* ntdll calls this at the end of a Windows process that shares the Unix process with others, on a
+ * thread that belongs to none of them and that waits for no lock. */
+int
+__wine_unix_process_reap(struct unix_process *process, enum unix_process_reap step) {
+  struct winemetal_process *state = process->libs[UNIX_PROCESS_WINEMETAL];
+  if (!state)
+    return 1;
+  if (step == UNIX_PROCESS_REAP_FREE && !release_left_objects(state, process->slot))
+    return 0;
+  if (!unix_mutex_trylock(&listeners_mutex))
+    return 0;
+  atomic_store_explicit(&state->ends, true, memory_order_release);
+  @autoreleasepool {
+    shared_event_listener_t q = state->listeners, next;
+    for (; q; q = next) {
+      next = q->next;
+      if (step == UNIX_PROCESS_REAP_FREE)
+        [q release];
+      else
+        stop_listener(q);
+    }
+  }
+  unix_mutex_unlock(&listeners_mutex);
+  if (step == UNIX_PROCESS_REAP_FREE) {
+    process->libs[UNIX_PROCESS_WINEMETAL] = NULL;
+    free_winemetal_process(state);
+  }
+  return 1;
+}
+
 #else
+static bool
+current_process_ends(void) {
+  return false;
+}
+
 static NTSTATUS
 _MTLSharedEvent_setWin32EventAtValue(void *obj) {
   // nop
@@ -2966,6 +3171,7 @@ _MTLSharedEvent_createMachPort(void *obj) {
   
   params->ret_mach_port = port;
   [handle release];
+  set_shares_events();
   return STATUS_SUCCESS;
 }
 
@@ -2975,6 +3181,7 @@ _MTLDevice_newSharedEventWithMachPort(void *obj) {
   id<MTLDevice> device = (id<MTLDevice>)params->device;
   id<MTLDeviceSPI> deviceSPI = (id<MTLDeviceSPI>)device;
   params->ret_event = (obj_handle_t)[deviceSPI newSharedEventWithMachPort:params->mach_port];
+  set_shares_events();
   return STATUS_SUCCESS;
 }
 
@@ -2987,11 +3194,20 @@ _MTLDevice_registryID(void *obj) {
   return STATUS_SUCCESS;
 }
 
+/* The callers wait without a time-out for the GPU, and when the program ends, the command buffer
+ * that would signal the event may never be committed. So the wait goes on in steps, and ends with
+ * the program. The last step's result is the caller's, as that of a wait in one piece. */
 static NTSTATUS
 _MTLSharedEvent_waitUntilSignaledValue(void *obj) {
+  static const uint64_t step_ms = 250;
   struct unixcall_mtlsharedevent_waituntilsignaledvalue *params = obj;
-  bool timeout = [(id<MTLSharedEvent>)params->event waitUntilSignaledValue:params->value timeoutMS:params->timeout_ms];
-  params->ret_timeout = timeout;
+  id<MTLSharedEvent> event = (id<MTLSharedEvent>)params->event;
+  uint64_t left_ms = params->timeout_ms;
+  while (event && left_ms > step_ms && [event signaledValue] < params->value && !current_process_ends()) {
+    [event waitUntilSignaledValue:params->value timeoutMS:step_ms];
+    left_ms -= step_ms;
+  }
+  params->ret_timeout = [event waitUntilSignaledValue:params->value timeoutMS:left_ms < step_ms ? left_ms : step_ms];
   return STATUS_SUCCESS;
 }
 
@@ -3049,6 +3265,7 @@ _MTLCommandBuffer_blitCommandEncoderWithSampleBuffers(void *obj) {
   params->ret = (obj_handle_t)[cmdbuf blitCommandEncoderWithDescriptor:blit_desc];
 
   [blit_desc release];
+  add_open_encoder(params->ret, params->cmdbuf);
   return STATUS_SUCCESS;
 }
 
@@ -3362,47 +3579,50 @@ NTSTATUS _WMTSetMetalShaderCachePath(void *obj);
 /*
  * The unix calls in the order of their codes, which winemetal_thunks.c uses. Both tables below
  * are made from this one list, and so is the guard of every call, so that a call cannot be added
- * without its guard. CALL names a function that both tables hold. CALL32 names a function of
- * the shader converter, whose 64-bit callers reach thunk_<name> and whose 32-bit callers reach
- * thunk32_<name>. UNUSED is a code without a call.
+ * without its guard. CALL names a function that both tables hold. NEW is a CALL that returns a
+ * reference, which the caller gives back with NSObject_release, in the named field of the named
+ * struct unixcall_..., and NEW_OR_ERROR one that may return an error in ret_error too. Every
+ * other object that a call returns is autoreleased or has calls of its own for its end. CALL32
+ * names a function of the shader converter, whose 64-bit callers reach thunk_<name> and whose
+ * 32-bit callers reach thunk32_<name>. UNUSED is a code without a call.
  */
-#define WINEMETAL_UNIX_CALLS(CALL, CALL32, UNUSED) \
+#define WINEMETAL_UNIX_CALLS(CALL, NEW, NEW_OR_ERROR, CALL32, UNUSED) \
   CALL(_NSObject_retain) \
   CALL(_NSObject_release) \
   CALL(_NSArray_object) \
   CALL(_NSArray_count) \
-  CALL(_MTLCopyAllDevices) \
+  NEW(_MTLCopyAllDevices, generic_obj_ret, ret) \
   CALL(_MTLDevice_recommendedMaxWorkingSetSize) \
   CALL(_MTLDevice_currentAllocatedSize) \
   CALL(_MTLDevice_name) \
   CALL(_NSString_getCString) \
-  CALL(_MTLDevice_newCommandQueue) \
+  NEW(_MTLDevice_newCommandQueue, generic_obj_uint64_obj_ret, ret) \
   CALL(_NSAutoreleasePool_alloc_init) \
   CALL(_MTLCommandQueue_commandBuffer) \
   CALL(_MTLCommandBuffer_commit) \
   CALL(_MTLCommandBuffer_waitUntilCompleted) \
   CALL(_MTLCommandBuffer_status) \
-  CALL(_MTLDevice_newSharedEvent) \
+  NEW(_MTLDevice_newSharedEvent, generic_obj_obj_ret, ret) \
   CALL(_MTLSharedEvent_signaledValue) \
   CALL(_MTLCommandBuffer_encodeSignalEvent) \
-  CALL(_MTLDevice_newBuffer) \
-  CALL(_MTLDevice_newSamplerState) \
-  CALL(_MTLDevice_newDepthStencilState) \
-  CALL(_MTLDevice_newTexture) \
-  CALL(_MTLBuffer_newTexture) \
-  CALL(_MTLTexture_newTextureView) \
+  NEW(_MTLDevice_newBuffer, mtldevice_newbuffer, ret) \
+  NEW(_MTLDevice_newSamplerState, mtldevice_newsamplerstate, ret) \
+  NEW(_MTLDevice_newDepthStencilState, mtldevice_newdepthstencilstate, ret) \
+  NEW(_MTLDevice_newTexture, mtldevice_newtexture, ret) \
+  NEW(_MTLBuffer_newTexture, mtlbuffer_newtexture, ret) \
+  NEW(_MTLTexture_newTextureView, mtltexture_newtextureview, ret) \
   CALL(_MTLDevice_minimumLinearTextureAlignmentForPixelFormat) \
-  CALL(_MTLDevice_newLibrary) \
-  CALL(_MTLLibrary_newFunction) \
+  NEW_OR_ERROR(_MTLDevice_newLibrary, mtldevice_newlibrary, ret_library) \
+  NEW(_MTLLibrary_newFunction, generic_obj_uint64_obj_ret, ret) \
   CALL(_NSString_lengthOfBytesUsingEncoding) \
   CALL(_NSObject_description) \
-  CALL(_MTLDevice_newComputePipelineState) \
+  NEW_OR_ERROR(_MTLDevice_newComputePipelineState, mtldevice_newcomputepso, ret_pso) \
   CALL(_MTLCommandBuffer_blitCommandEncoder) \
   CALL(_MTLCommandBuffer_computeCommandEncoder) \
   CALL(_MTLCommandBuffer_renderCommandEncoder) \
   CALL(_MTLCommandEncoder_endEncoding) \
-  CALL(_MTLDevice_newRenderPipelineState) \
-  CALL(_MTLDevice_newMeshRenderPipelineState) \
+  NEW_OR_ERROR(_MTLDevice_newRenderPipelineState, mtldevice_newrenderpso, ret_pso) \
+  NEW_OR_ERROR(_MTLDevice_newMeshRenderPipelineState, mtldevice_newmeshrenderpso, ret_pso) \
   CALL(_MTLBlitCommandEncoder_encodeCommands) \
   CALL(_MTLComputeCommandEncoder_encodeCommands) \
   CALL(_MTLRenderCommandEncoder_encodeCommands) \
@@ -3423,12 +3643,12 @@ NTSTATUS _WMTSetMetalShaderCachePath(void *obj);
   CALL(_MTLCaptureManager_sharedCaptureManager) \
   CALL(_MTLCaptureManager_startCapture) \
   CALL(_MTLCaptureManager_stopCapture) \
-  CALL(_MTLDevice_newTemporalScaler) \
-  CALL(_MTLDevice_newSpatialScaler) \
+  NEW(_MTLDevice_newTemporalScaler, mtldevice_newfxtemporalscaler, ret) \
+  NEW(_MTLDevice_newSpatialScaler, mtldevice_newfxspatialscaler, ret) \
   CALL(_MTLCommandBuffer_encodeTemporalScale) \
   CALL(_MTLCommandBuffer_encodeSpatialScale) \
   CALL(_NSString_string) \
-  CALL(_NSString_alloc_init) \
+  NEW(_NSString_alloc_init, nsstring_string, ret) \
   CALL(_DeveloperHUDProperties_instance) \
   CALL(_DeveloperHUDProperties_addLabel) \
   CALL(_DeveloperHUDProperties_updateLabel) \
@@ -3465,55 +3685,55 @@ NTSTATUS _WMTSetMetalShaderCachePath(void *obj);
   CALL(_WMTGetSecondaryDisplayId) \
   CALL(_WMTGetDisplayDescription) \
   CALL(_MetalLayer_getEDRValue) \
-  CALL(_MTLLibrary_newFunctionWithConstants) \
+  NEW_OR_ERROR(_MTLLibrary_newFunctionWithConstants, mtllibrary_newfunction_with_constants, ret) \
   CALL(_WMTQueryDisplaySetting) \
   CALL(_WMTUpdateDisplaySetting) \
   CALL(_WMTQueryDisplaySettingForLayer) \
   CALL(_MTLCommandBuffer_encodeWaitForEvent) \
   CALL(_MTLSharedEvent_signalValue) \
   CALL(_MTLSharedEvent_setWin32EventAtValue) \
-  CALL(_MTLDevice_newFence) \
-  CALL(_MTLDevice_newEvent) \
+  NEW(_MTLDevice_newFence, generic_obj_obj_ret, ret) \
+  NEW(_MTLDevice_newEvent, generic_obj_obj_ret, ret) \
   CALL(_MTLBuffer_updateContents) \
   CALL(_SharedEventListener_create) \
   CALL(_SharedEventListener_start) \
   CALL(_SharedEventListener_destroy) \
   CALL(_WMTGetOSVersion) \
-  CALL(_MTLDevice_newBinaryArchive) \
-  CALL(_MTLBinaryArchive_serialize) \
-  CALL(_DispatchData_alloc_init) \
-  CALL(_CacheReader_alloc_init) \
-  CALL(_CacheReader_get) \
-  CALL(_CacheWriter_alloc_init) \
+  NEW_OR_ERROR(_MTLDevice_newBinaryArchive, mtldevice_newbinaryarchive, ret_archive) \
+  NEW(_MTLBinaryArchive_serialize, mtlbinaryarchive_serialize, ret_error) \
+  NEW(_DispatchData_alloc_init, generic_obj_uint64_obj_ret, ret) \
+  NEW(_CacheReader_alloc_init, cache_alloc_init, ret_cache) \
+  NEW(_CacheReader_get, cache_get, ret_data) \
+  NEW(_CacheWriter_alloc_init, cache_alloc_init, ret_cache) \
   CALL(_CacheWriter_set) \
   CALL(_WMTSetMetalShaderCachePath) \
-  CALL(_MTLDevice_newSharedTexture) \
+  NEW(_MTLDevice_newSharedTexture, mtldevice_newtexture, ret) \
   CALL(_WMTBootstrapRegister) \
   CALL(_WMTBootstrapLookUp) \
   CALL(_MTLSharedEvent_createMachPort) \
-  CALL(_MTLDevice_newSharedEventWithMachPort) \
+  NEW(_MTLDevice_newSharedEventWithMachPort, mtldevice_newsharedeventwithmachport, ret_event) \
   CALL(_MTLDevice_registryID) \
   CALL(_MTLSharedEvent_waitUntilSignaledValue) \
-  CALL(_MTLCounterSampleBuffer_newTimestampBuffer) \
+  NEW(_MTLCounterSampleBuffer_newTimestampBuffer, mtlcountersamplebuffer_newtimestampbuffer, ret) \
   CALL(_MTLCounterSampleBuffer_resolveCounterRange) \
   CALL(_MTLCommandBuffer_blitCommandEncoderWithSampleBuffers) \
   CALL(_MTLCommandBuffer_property) \
-  CALL(_MTLDevice_newTileRenderPipelineState) \
-  CALL(_MTLDevice_newResidencySet) \
+  NEW_OR_ERROR(_MTLDevice_newTileRenderPipelineState, mtldevice_newrenderpso, ret_pso) \
+  NEW_OR_ERROR(_MTLDevice_newResidencySet, mtldevice_newresidencyset, ret_set) \
   CALL(_MTLResidencySet_addAllocations) \
   CALL(_MTLResidencySet_removeAllocations) \
   CALL(_MTLResidencySet_removeAllAllocations) \
   CALL(_MTLResidencySet_commit) \
   CALL(_MTLCommandQueue_addResidencySet) \
-  CALL(_MTLDevice_newHeap) \
+  NEW(_MTLDevice_newHeap, mtldevice_newheap, ret) \
   CALL(_MTLDevice_heapBufferSizeAndAlign) \
   CALL(_MTLDevice_heapTextureSizeAndAlign) \
-  CALL(_MTLHeap_newBuffer) \
-  CALL(_MTLHeap_newTexture) \
-  CALL(_MTLDevice_newIndirectCommandBuffer) \
-  CALL(_MTLDevice_newLibraryWithSource) \
+  NEW(_MTLHeap_newBuffer, mtlheap_newbuffer, ret) \
+  NEW(_MTLHeap_newTexture, mtlheap_newtexture, ret) \
+  NEW(_MTLDevice_newIndirectCommandBuffer, mtldevice_newicb, ret) \
+  NEW_OR_ERROR(_MTLDevice_newLibraryWithSource, mtldevice_newlibrarywithsource, ret_library) \
   CALL(_MTLTexture_getBytes) \
-  CALL(_MTLDevice_newInternalLibrary)
+  NEW_OR_ERROR(_MTLDevice_newInternalLibrary, mtldevice_newinternallibrary, ret_library)
 
 /*
  * An exception must not leave a unix call. Nothing above the call catches it, so it would end
@@ -3547,6 +3767,19 @@ guarded_unix_call(NTSTATUS (*call)(void *), const char *name, void *args) {
 
 #define GUARD(function)                                                                                                \
   static NTSTATUS guarded_##function(void *args) { return guarded_unix_call(function, #function, args); }
+/* The caller zeroes the fields, so they are right after an exception too. */
+#define GUARD_NEW(function, params, object)                                                                            \
+  static NTSTATUS guarded_##function(void *args) {                                                                     \
+    NTSTATUS status = guarded_unix_call(function, #function, args);                                                    \
+    add_references(((struct unixcall_##params *)args)->object, 0);                                                     \
+    return status;                                                                                                     \
+  }
+#define GUARD_NEW_OR_ERROR(function, params, object)                                                                   \
+  static NTSTATUS guarded_##function(void *args) {                                                                     \
+    NTSTATUS status = guarded_unix_call(function, #function, args);                                                    \
+    add_references(((struct unixcall_##params *)args)->object, ((struct unixcall_##params *)args)->ret_error);         \
+    return status;                                                                                                     \
+  }
 #ifndef DXMT_NATIVE
 #define GUARD_BOTH(name) GUARD(thunk_##name) GUARD(thunk32_##name)
 #else
@@ -3554,15 +3787,20 @@ guarded_unix_call(NTSTATUS (*call)(void *), const char *name, void *args) {
 #endif
 #define GUARD_NOTHING
 
-WINEMETAL_UNIX_CALLS(GUARD, GUARD_BOTH, GUARD_NOTHING)
+WINEMETAL_UNIX_CALLS(GUARD, GUARD_NEW, GUARD_NEW_OR_ERROR, GUARD_BOTH, GUARD_NOTHING)
 
 #define ENTRY(function) &guarded_##function,
+#define ENTRY_NEW(function, params, object) &guarded_##function,
 #define ENTRY_NATIVE(name) &guarded_thunk_##name,
 #define ENTRY_WOW64(name) &guarded_thunk32_##name,
 #define ENTRY_UNUSED NULL,
 
-const void *__wine_unix_call_funcs[] = {WINEMETAL_UNIX_CALLS(ENTRY, ENTRY_NATIVE, ENTRY_UNUSED)};
+const void *__wine_unix_call_funcs[] = {
+    WINEMETAL_UNIX_CALLS(ENTRY, ENTRY_NEW, ENTRY_NEW, ENTRY_NATIVE, ENTRY_UNUSED)
+};
 
 #ifndef DXMT_NATIVE
-const void *__wine_unix_call_wow64_funcs[] = {WINEMETAL_UNIX_CALLS(ENTRY, ENTRY_WOW64, ENTRY_UNUSED)};
+const void *__wine_unix_call_wow64_funcs[] = {
+    WINEMETAL_UNIX_CALLS(ENTRY, ENTRY_NEW, ENTRY_NEW, ENTRY_WOW64, ENTRY_UNUSED)
+};
 #endif

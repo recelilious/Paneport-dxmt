@@ -1,6 +1,8 @@
 # Changed for Paneport on 2026-12-03: builds for iOS, and holds the library of DXMT's own Metal functions.
+# Changed for Paneport on 2026-12-22: finds wine/unix_process.h, a header of Paneport's Wine fork, and builds winemetal_process.c.
 winemetal_unix_src = [
   'winemetal_unix.c',
+  'winemetal_process.c',
   'cache.c',
 ]
 
@@ -10,14 +12,21 @@ endif
 
 if dxmt_ios
   ntdll_so = join_paths(get_option('wine_ios_unix_path'), 'ntdll.so')
+  # Wine's build for iOS installs no headers. Those of its install for macOS are the same.
+  wine_include_path = join_paths(get_option('wine_install_path'), 'include')
 elif wine_build_path != ''
   winemac_so = join_paths(wine_build_path, 'dlls/winemac.drv/winemac.so')
   ntdll_so = join_paths(wine_build_path, 'dlls/ntdll/ntdll.so')
+  wine_include_path = join_paths(wine_build_path, 'include')
 elif wine_install_path != ''
   winemac_so = join_paths(wine_install_path, 'lib/wine', unix_install_dir, 'winemac.so')
   ntdll_so = join_paths(wine_install_path, 'lib/wine', unix_install_dir, 'ntdll.so')
+  wine_include_path = join_paths(wine_install_path, 'include')
 else
   error('One of the options -Dwine_build_path or -Dwine_install_path is required')
+endif
+if not fs.is_file(join_paths(wine_include_path, 'wine/unix_process.h'))
+  error('wine/unix_process.h is not in "' + wine_include_path + '": -Dwine_install_path must name an install of Paneport\'s Wine fork')
 endif
 
 if dxmt_ios
@@ -45,7 +54,7 @@ shared_library('winemetal', winemetal_unix_src, dxmt_command_header,
   name_prefix         : '',
   dependencies        : [ airconv_dep_darwin ],
   include_directories : dxmt_include_path,
-  c_args              : ['-ObjC'],
+  c_args              : ['-ObjC', '-I' + wine_include_path],
   link_args           : winemetal_unix_ld_args,
   native              : dxmt_unix_native,
   name_suffix         : 'so',
