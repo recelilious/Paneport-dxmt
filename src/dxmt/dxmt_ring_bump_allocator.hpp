@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-17: the ring's mapped blocks are page-aligned.
+// Changed for Paneport on 2026-12-22: the ring's mapped blocks fill whole pages.
 #pragma once
 
 #include "Metal.hpp"
@@ -118,6 +119,8 @@ public:
   Block
   allocate(size_t block_size) {
     Block block{};
+    if (placed_buffer_)
+      block_size = align(block_size, DXMT_PAGE_SIZE);
     block.mapped_address = placed_buffer_ ? wsi::aligned_malloc(block_size, DXMT_PAGE_SIZE) : nullptr;
     WMTBufferInfo info;
     info.options = buffer_info_;

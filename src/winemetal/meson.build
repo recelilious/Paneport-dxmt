@@ -1,4 +1,5 @@
 # Changed for Paneport on 2026-12-03: adds dllcrt_win32.c and a linker map.
+# Changed for Paneport on 2026-12-22: writes the linker map of a 32-bit build too.
 winemetal_src = [
   'main.c',
   'airconv_thunks.c',
@@ -6,7 +7,7 @@ winemetal_src = [
 ]
 
 winemetal_ld_args = []
-if dllcrt_src != []
+if link_maps
   winemetal_ld_args += ['-Wl,-Map=' + join_paths(meson.current_build_dir(), 'winemetal.map')]
 endif
 

@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+// Changed for Paneport on 2026-12-22: the memory that a buffer shares with the CPU fills whole pages.
 #include "dxmt_buffer.hpp"
 #include "dxmt_format.hpp"
 #include "thread.hpp"
@@ -42,6 +43,7 @@ BufferAllocation::BufferAllocation(WMT::Device device, const WMTBufferInfo &info
   }
   fenceTrackers.resize(suballocation_count_);
   if (flags_.test(BufferAllocationFlag::CpuPlaced)) {
+    info_.length = align(info_.length, DXMT_PAGE_SIZE);
     placed_buffer = wsi::aligned_malloc(info_.length, DXMT_PAGE_SIZE);
     info_.memory.set(placed_buffer);
   }

@@ -16,8 +16,10 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+// Changed for Paneport on 2026-12-22: the pixels that a 32-bit build shares with the CPU fill whole pages.
 #include "dxmt_texture.hpp"
 #include "dxmt_residency.hpp"
+#include "util_math.hpp"
 #include "wsi_platform.hpp"
 #include <atomic>
 #include <cassert>
@@ -194,7 +196,8 @@ Texture::allocate(Flags<TextureAllocationFlag> flags) {
     buffer_info.options = options;
     buffer_info.memory.set(nullptr);
 #ifdef __i386__
-    buffer_info.memory.set(wsi::aligned_malloc(bytes_per_image_, DXMT_PAGE_SIZE));
+    buffer_info.length = align(bytes_per_image_, DXMT_PAGE_SIZE);
+    buffer_info.memory.set(wsi::aligned_malloc(buffer_info.length, DXMT_PAGE_SIZE));
 #endif
     auto buffer = device_.newBuffer(buffer_info);
     return new TextureAllocation(this, std::move(buffer), buffer_info.memory.get(), info, bytes_per_row_, flags);
