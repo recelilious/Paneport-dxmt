@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-03: a swapchain without a view fails instead of ending the process.
 // Changed for Paneport on 2026-12-22: spatial upscaling to the size of the screen, with a fallback where MetalFX cannot scale.
+// Changed for Paneport on 2026-12-23: a window that covers only a part of the monitor is scaled in its own shape.
 #include "d3d11_swapchain.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
@@ -27,6 +28,7 @@
 #include "dxmt_presenter.hpp"
 #include <atomic>
 #include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <format>
 
@@ -606,6 +608,15 @@ public:
         // The option names the screen once, and the device may have turned since.
         if (monitor_width && monitor_height && (monitor_width > monitor_height) != (width > height))
           std::swap(width, height);
+        // The display driver shows a window that is smaller than the monitor in the window's shape,
+        // as large as fits on the screen. A window that covers the monitor fills the screen.
+        UINT client_width = 0, client_height = 0;
+        wsi::getWindowSize(hWnd, &client_width, &client_height);
+        if (client_width && client_height && (client_width < monitor_width || client_height < monitor_height)) {
+          double scale = std::min((double)width / client_width, (double)height / client_height);
+          width = std::max<UINT>(std::lround(client_width * scale), 1);
+          height = std::max<UINT>(std::lround(client_height * scale), 1);
+        }
         output_width_ = std::max(width, desc_.Width);
         output_height_ = std::max(height, desc_.Height);
       } else {

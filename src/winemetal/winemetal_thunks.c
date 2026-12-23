@@ -1,6 +1,7 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-20: zeroes the parameter block of every unix call before it, so that a call that fails (it now returns STATUS_UNSUCCESSFUL on an Objective-C exception, and a release build drops the status) gives back zero or a null handle.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
+// Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
 #ifdef _WIN32
 #define WINEMETAL_API __declspec(dllexport)
 #else
@@ -672,11 +673,12 @@ MetalDrawable_texture(obj_handle_t drawable) {
 }
 
 WINEMETAL_API obj_handle_t
-MetalLayer_nextDrawable(obj_handle_t layer) {
-  struct unixcall_generic_obj_obj_ret params = {0};
+MetalLayer_nextDrawable(obj_handle_t layer, struct WMTDrawablePicture *picture) {
+  struct unixcall_metallayer_nextdrawable params = {0};
   params.handle = layer;
   params.ret = NULL_OBJECT_HANDLE;
   UNIX_CALL(67, &params);
+  *picture = params.picture;
   return params.ret;
 }
 

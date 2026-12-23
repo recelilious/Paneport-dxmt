@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
+// Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
 #ifndef _WINEMETAL_H
 #define _WINEMETAL_H
 
@@ -1770,7 +1771,17 @@ WINEMETAL_API void DeveloperHUDProperties_remove(obj_handle_t obj, obj_handle_t 
 
 WINEMETAL_API obj_handle_t MetalDrawable_texture(obj_handle_t drawable);
 
-WINEMETAL_API obj_handle_t MetalLayer_nextDrawable(obj_handle_t layer);
+// The part of a drawable that a swapchain's image goes to, in pixels. The rest of the drawable is
+// black. Unless is_part is set, the image takes the whole drawable and the rest is undefined.
+struct WMTDrawablePicture {
+  uint32_t x;
+  uint32_t y;
+  uint32_t width;
+  uint32_t height;
+  uint32_t is_part;
+};
+
+WINEMETAL_API obj_handle_t MetalLayer_nextDrawable(obj_handle_t layer, struct WMTDrawablePicture *picture);
 
 WINEMETAL_API bool MTLDevice_supportsFXSpatialScaler(obj_handle_t device);
 

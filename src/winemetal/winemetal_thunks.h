@@ -1,6 +1,7 @@
 
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
+// Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
 #ifndef __WINEMETAL_THUNKS_H
 #define __WINEMETAL_THUNKS_H
 
@@ -19,6 +20,12 @@ struct unixcall_generic_obj_noret {
 struct unixcall_generic_obj_obj_ret {
   obj_handle_t handle;
   obj_handle_t ret;
+};
+
+struct unixcall_metallayer_nextdrawable {
+  obj_handle_t handle;
+  obj_handle_t ret;
+  struct WMTDrawablePicture picture;
 };
 
 struct unixcall_generic_obj_uint64_obj_ret {
