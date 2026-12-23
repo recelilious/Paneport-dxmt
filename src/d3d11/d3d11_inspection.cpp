@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-23: the device does not claim that default resources can be mapped.
 #include "d3d11_inspection.hpp"
 #include "log/log.hpp"
 
@@ -79,7 +80,8 @@ MTLD3D11Inspection::MTLD3D11Inspection(WMT::Device pDevice)
   m_d3d9Shadow.SupportsDepthAsTextureWithLessEqualComparisonFilter = TRUE;
 
   m_d3d11Options1.ClearViewAlsoSupportsDepthOnlyFormats = TRUE;
-  m_d3d11Options1.MapOnDefaultBuffers = TRUE;
+  // Map refuses a default resource, so a game must not be told otherwise.
+  m_d3d11Options1.MapOnDefaultBuffers = FALSE;
   /**
   TODO: supported by Apple10 family
   */
@@ -91,7 +93,7 @@ MTLD3D11Inspection::MTLD3D11Inspection(WMT::Device pDevice)
       D3D11_CONSERVATIVE_RASTERIZATION_NOT_SUPPORTED;
   m_d3d11Options2.PSSpecifiedStencilRefSupported = TRUE;
   m_d3d11Options2.ROVsSupported = TRUE;
-  m_d3d11Options2.MapOnDefaultTextures = TRUE;
+  m_d3d11Options2.MapOnDefaultTextures = FALSE;
   m_d3d11Options2.StandardSwizzle = TRUE;
   m_d3d11Options2.TypedUAVLoadAdditionalFormats = TRUE;
   /**

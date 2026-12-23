@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-23: calls that are not supported return to the game instead of ending the process.
 #include "com/com_guid.hpp"
 #include "d3d11_fence.hpp"
 #include "d3d11_input_layout.hpp"
@@ -1002,7 +1003,8 @@ public:
       ID3D11Resource *pDstResource, UINT DstSubresource, const D3D11_BOX *pDstBox, const void *pSrcData,
       UINT SrcRowPitch, UINT SrcDepthPitch
   ) override {
-    UNIMPLEMENTED("map-on-default: write resource");
+    // Only a mapped default texture can be written, and Map refuses those.
+    ERR_ONCE("WriteToSubresource: default resources cannot be mapped");
   }
 
   void STDMETHODCALLTYPE
@@ -1010,7 +1012,7 @@ public:
       void *pDstData, UINT DstRowPitch, UINT DstDepthPitch, ID3D11Resource *SrcResource, UINT SrcSubresource,
       const D3D11_BOX *pSrcBox
   ) override {
-    UNIMPLEMENTED("map-on-default: read resource");
+    ERR_ONCE("ReadFromSubresource: default resources cannot be mapped");
   }
 
   WMT::Device STDMETHODCALLTYPE GetMTLDevice() override {
@@ -1238,7 +1240,9 @@ public:
   CreateSurface(const DXGI_SURFACE_DESC *desc, UINT surface_count,
                 DXGI_USAGE usage, const DXGI_SHARED_RESOURCE *shared_resource,
                 IDXGISurface **surface) override{
-    UNIMPLEMENTED("CreateSurface");
+    InitReturnPtr(surface);
+    ERR_ONCE("IDXGIDevice::CreateSurface: not supported");
+    return E_NOTIMPL;
   }
 
   HRESULT STDMETHODCALLTYPE

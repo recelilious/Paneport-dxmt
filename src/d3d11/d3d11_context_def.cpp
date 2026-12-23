@@ -1,3 +1,6 @@
+// Changed for Paneport on 2026-12-23: Map refuses a default resource instead of ending the process, a command list can
+// be executed on a deferred context, a dynamic texture keeps what a command list wrote, and a query that is open when a
+// list is finished ends.
 #include "d3d11_device.hpp"
 #include "d3d11_private.h"
 #include "d3d11_context_impl.cpp"
@@ -219,7 +222,7 @@ public:
           ret->second = {new_allocation.ptr(), id};
         }
         // collect allocated buffers and recycle them when the command list is released
-        ctx_state.current_cmdlist->used_dynamic_lineartextures.push_back({dynamic, new_allocation, false});
+        ctx_state.current_cmdlist->used_dynamic_lineartextures.push_back({dynamic, new_allocation, true});
         EmitST([allocation = new_allocation, texture = Rc(dynamic->texture)](ArgumentEncodingContext &enc) mutable {
           auto _ = texture->rename(forward_rc(allocation));
         });
@@ -265,7 +268,7 @@ public:
       return S_OK;
     }
     if (pMappedResource == nullptr) {
-      UNIMPLEMENTED("map-on-default: map");
+      ERR_ONCE("DeferredContext: Map: default resources cannot be mapped");
     }
     return E_FAIL;
   }
@@ -397,7 +400,70 @@ public:
   void
   STDMETHODCALLTYPE
   ExecuteCommandList(ID3D11CommandList *pCommandList, BOOL RestoreContextState) override{
-    UNIMPLEMENTED("ExecuteCommandList on deferred context");
+    if (!pCommandList)
+      return;
+
+    ResetEncodingContextState();
+
+    Com<MTLD3D11CommandList, false> cmdlist = static_cast<MTLD3D11CommandList *>(pCommandList);
+    auto &current = *ctx_state.current_cmdlist.ptr();
+
+    promote_flush |= cmdlist->promote_flush;
+
+    // The queries of the executed list get the numbers after those that this list has given out.
+    uint32_t query_base = current.visibility_query_count;
+    current.visibility_query_count += cmdlist->visibility_query_count;
+    for (const auto &[query, index] : cmdlist->issued_visibility_query)
+      current.issued_visibility_query.push_back({query, query_base + index});
+
+    auto append = [](auto &to, const auto &from) { to.insert(to.end(), from.begin(), from.end()); };
+    append(current.issued_event_query, cmdlist->issued_event_query);
+    append(current.issued_timestamp_query, cmdlist->issued_timestamp_query);
+    append(current.read_staging_resources, cmdlist->read_staging_resources);
+    append(current.written_staging_resources, cmdlist->written_staging_resources);
+
+    // The executed list keeps its allocations. This one only remembers which of them are current in the
+    // end, and forgets its own for the same resource, which are older.
+    auto nest_buffer = [&](const used_dynamic_buffer &used) {
+      auto ret = ctx_state.current_dynamic_buffer_allocations.find(used.buffer.ptr());
+      if (ret != ctx_state.current_dynamic_buffer_allocations.end()) {
+        current.used_dynamic_buffers[ret->second.allocation_id].latest = false;
+        ctx_state.current_dynamic_buffer_allocations.erase(ret);
+      }
+      current.nested_dynamic_buffers.push_back(used);
+    };
+    for (const auto &used : cmdlist->nested_dynamic_buffers)
+      nest_buffer(used);
+    for (const auto &used : cmdlist->used_dynamic_buffers) {
+      if (used.latest)
+        nest_buffer(used);
+    }
+
+    auto nest_texture = [&](const used_dynamic_lineartexture &used) {
+      auto ret = ctx_state.current_dynamic_texture_allocations.find(used.texture.ptr());
+      if (ret != ctx_state.current_dynamic_texture_allocations.end()) {
+        current.used_dynamic_lineartextures[ret->second.second].latest = false;
+        ctx_state.current_dynamic_texture_allocations.erase(ret);
+      }
+      current.nested_dynamic_lineartextures.push_back(used);
+    };
+    for (const auto &used : cmdlist->nested_dynamic_lineartextures)
+      nest_texture(used);
+    for (const auto &used : cmdlist->used_dynamic_lineartextures) {
+      if (used.latest)
+        nest_texture(used);
+    }
+
+    EmitOP([cmdlist = std::move(cmdlist), query_base](ArgumentEncodingContext &enc) {
+      enc.pushDeferredVisibilityQueries(enc.currentDeferredVisibilityQueries() + query_base);
+      cmdlist->Execute(enc);
+      enc.popDeferredVisibilityQueries();
+    });
+
+    if (RestoreContextState)
+      RestoreEncodingContextState();
+    else
+      ResetD3D11ContextState();
   }
 
   HRESULT 
@@ -408,9 +474,12 @@ public:
     ctx_state.current_cmdlist->promote_flush = promote_flush;
     promote_flush = false;
 
-    for (const auto &[_, building_query] : ctx_state.building_visibility_queries) {
-      End(building_query.first.ptr());
-    }
+    // End() takes the query out of the map
+    std::vector<Com<MTLD3D11OcclusionQuery>> building_queries;
+    for (const auto &[_, building_query] : ctx_state.building_visibility_queries)
+      building_queries.push_back(building_query.first);
+    for (const auto &query : building_queries)
+      End(query.ptr());
     ctx_state.building_visibility_queries.clear();
     D3D11_ASSERT(
         ctx_state.current_cmdlist->visibility_query_count == ctx_state.current_cmdlist->issued_visibility_query.size()

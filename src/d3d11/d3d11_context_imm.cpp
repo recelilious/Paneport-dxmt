@@ -1,3 +1,5 @@
+// Changed for Paneport on 2026-12-23: Map refuses a default resource instead of ending the process, and the lists that a
+// command list holds take part in its execution.
 #include "config/config.hpp"
 #include "d3d11_context_state.hpp"
 #include "d3d11_fence.hpp"
@@ -294,7 +296,7 @@ public:
       };
     };
     if (pMappedResource == nullptr) {
-      UNIMPLEMENTED("map-on-default: map");
+      ERR_ONCE("Map: default resources cannot be mapped");
     }
     return E_INVALIDARG;
   }
@@ -550,6 +552,14 @@ public:
 
     for (const auto &staging : cmdlist->written_staging_resources) {
       staging->useCopyDestination(seq_id);
+    }
+
+    for (const auto &used_dynamic : cmdlist->nested_dynamic_buffers) {
+      used_dynamic.buffer->updateImmediateName(seq_id, Rc(used_dynamic.allocation), used_dynamic.suballocation, true);
+    }
+
+    for (const auto &used_dynamic : cmdlist->nested_dynamic_lineartextures) {
+      used_dynamic.texture->updateImmediateName(seq_id, Rc(used_dynamic.allocation), true);
     }
 
     for (const auto &used_dynamic : cmdlist->used_dynamic_buffers) {
