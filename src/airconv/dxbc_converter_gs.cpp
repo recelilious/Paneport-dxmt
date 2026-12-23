@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-23: draws without an index buffer before a geometry shader (upstream's fix).
 #include "air_signature.hpp"
 #include "airconv_error.hpp"
 #include "dxbc_converter.hpp"

@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-23: the control points that a hull shader runs for (upstream's fix).
 #include "dxil_converter_base.hpp"
 
 #include "../airconv_error.hpp"

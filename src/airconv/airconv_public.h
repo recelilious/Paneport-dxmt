@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-23: a new version of the generated shaders, with upstream's fixes to them.
 #include "stddef.h"
 #include "stdint.h"
 #include "stdbool.h"

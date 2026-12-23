@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-23: sets the event of the memory budget once at its registration (upstream's fix).
 #include "com/com_guid.hpp"
 #include "com/com_pointer.hpp"
 #include "dxgi_options.hpp"

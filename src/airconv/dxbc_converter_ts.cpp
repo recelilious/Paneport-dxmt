@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-23: the size of the tessellation payload and of its workload (upstream's fixes).
 #include "air_signature.hpp"
 #include "airconv_error.hpp"
 #include "dxbc_converter.hpp"
