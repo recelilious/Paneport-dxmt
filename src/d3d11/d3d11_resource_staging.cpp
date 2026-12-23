@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-23: a subresource that a staging texture does not have is refused.
 #include "d3d11_private.h"
 #include "d3d11_enumerable.hpp"
 #include "dxmt_dynamic.hpp"
@@ -85,7 +86,9 @@ public:
 
   Rc<StagingResource>
   staging(UINT Subresource) final {
-    return subresources.at(Subresource);
+    if (Subresource >= subresources.size())
+      return {};
+    return subresources[Subresource];
   }
   Rc<DynamicBuffer>
   dynamicBuffer(UINT *, UINT *) final {

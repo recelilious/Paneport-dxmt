@@ -20,7 +20,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-23: copies between block-compressed and plain staging resources, updates of staging
- * resources are ignored, and the allocations of a command list that another one executes.
+ * resources are ignored, the allocations of a command list that another one executes, and a partial update without
+ * overwriting in a command list that has not written the buffer before.
  */
 
 #include "Metal.hpp"
@@ -1257,8 +1258,9 @@ public:
           Unmap(pDstResource, 0);
           return;
         }
-        if (CopyFlags & D3D11_COPY_NO_OVERWRITE) {
-          Map(pDstResource, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+        // A deferred context refuses the map while it has no allocation of its own. The copy below does it then.
+        if ((CopyFlags & D3D11_COPY_NO_OVERWRITE) &&
+            SUCCEEDED(Map(pDstResource, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped))) {
           auto [allocation, sub] = GetDynamicBufferAllocation(dynamic);
           allocation->updateContents(copy_offset, pSrcData, copy_len, sub);
           Unmap(pDstResource, 0);

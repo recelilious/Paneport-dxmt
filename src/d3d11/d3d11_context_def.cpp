@@ -1,5 +1,6 @@
-// Changed for Paneport on 2026-12-23: Map refuses a default resource instead of ending the process, and a command list
-// can be executed on a deferred context.
+// Changed for Paneport on 2026-12-23: Map refuses a default resource instead of ending the process, a command list can
+// be executed on a deferred context, a dynamic texture keeps what a command list wrote, and a query that is open when a
+// list is finished ends.
 #include "d3d11_device.hpp"
 #include "d3d11_private.h"
 #include "d3d11_context_impl.cpp"
@@ -221,7 +222,7 @@ public:
           ret->second = {new_allocation.ptr(), id};
         }
         // collect allocated buffers and recycle them when the command list is released
-        ctx_state.current_cmdlist->used_dynamic_lineartextures.push_back({dynamic, new_allocation, false});
+        ctx_state.current_cmdlist->used_dynamic_lineartextures.push_back({dynamic, new_allocation, true});
         EmitST([allocation = new_allocation, texture = Rc(dynamic->texture)](ArgumentEncodingContext &enc) mutable {
           auto _ = texture->rename(forward_rc(allocation));
         });
@@ -473,9 +474,12 @@ public:
     ctx_state.current_cmdlist->promote_flush = promote_flush;
     promote_flush = false;
 
-    for (const auto &[_, building_query] : ctx_state.building_visibility_queries) {
-      End(building_query.first.ptr());
-    }
+    // End() takes the query out of the map
+    std::vector<Com<MTLD3D11OcclusionQuery>> building_queries;
+    for (const auto &[_, building_query] : ctx_state.building_visibility_queries)
+      building_queries.push_back(building_query.first);
+    for (const auto &query : building_queries)
+      End(query.ptr());
     ctx_state.building_visibility_queries.clear();
     D3D11_ASSERT(
         ctx_state.current_cmdlist->visibility_query_count == ctx_state.current_cmdlist->issued_visibility_query.size()
