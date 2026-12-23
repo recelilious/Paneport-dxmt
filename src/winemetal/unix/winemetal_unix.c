@@ -2,7 +2,7 @@
 // Changed for Paneport on 2026-12-03: builds for iOS, with winemetal_ios.c in place of what only macOS has.
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
 // Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C and C++ exceptions of every unix call.
-// Changed for Paneport on 2026-12-22: lists the event listeners of each Windows process, whose end stops their threads and the waits for shared events, and what it holds of Metal and of the shader converter, which its end gives back.
+// Changed for Paneport on 2026-12-22 and 2026-12-23: lists the event listeners of each Windows process, whose end stops their threads and the waits for shared events and command buffers, and what it holds of Metal and of the shader converter, which its end gives back.
 // Changed for Paneport on 2026-12-22: finds the memory of a 32-bit caller through caller_pointer.h.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 #include <stdatomic.h>
@@ -156,10 +156,14 @@ _MTLCommandBuffer_commit(void *obj) {
   return STATUS_SUCCESS;
 }
 
+/* The GPU never completes a command buffer that waits for a value of an event which only an ended
+ * thread would have signaled. Metal's own wait would keep the calling thread for good then, and with it
+ * all that its program left, the event too. */
 static NTSTATUS
 _MTLCommandBuffer_waitUntilCompleted(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
-  [(id<MTLCommandBuffer>)params->handle waitUntilCompleted];
+  if (!wait_for_command_buffer(params->handle))
+    [(id<MTLCommandBuffer>)params->handle waitUntilCompleted];
   return STATUS_SUCCESS;
 }
 

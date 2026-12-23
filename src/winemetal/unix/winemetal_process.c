@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <objc/runtime.h>
 #import <Metal/Metal.h>
 #include "winemetal_process.h"
 
@@ -133,15 +134,38 @@ remove_converted(void *converted) {
   unix_unfair_unlock(&process->lock);
 }
 
+/* A counted command buffer has a semaphore under this key, which its completion raises. */
+static const char completed_key = 0;
+
 void
 add_command_buffer(uint64_t cmdbuf) {
   struct winemetal_process *process = current_process();
-  /* Metal calls this for a command buffer that failed too. The state stays until the count is 0. */
+  dispatch_semaphore_t completed = dispatch_semaphore_create(0);
+  /* Metal calls this for a command buffer that failed too. The state stays until the count is 0. The
+   * thread that calls it may serve every program, so it takes no lock that a thread of one may hold. */
   [(id<MTLCommandBuffer>)cmdbuf addCompletedHandler:^(id<MTLCommandBuffer> _) {
+    dispatch_semaphore_signal(completed);
     atomic_fetch_sub_explicit(&process->committed, 1, memory_order_release);
   }];
   /* Second, since the first raises an exception for a command buffer that is committed already. */
   atomic_fetch_add_explicit(&process->committed, 1, memory_order_relaxed);
+  objc_setAssociatedObject((id)cmdbuf, &completed_key, completed, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  dispatch_release(completed);
+}
+
+bool
+wait_for_command_buffer(uint64_t cmdbuf) {
+  static const int64_t step_ms = 250;
+  struct winemetal_process *process = current_process();
+  dispatch_semaphore_t completed = objc_getAssociatedObject((id)cmdbuf, &completed_key);
+  if (!completed)
+    return false;
+  while (dispatch_semaphore_wait(completed, dispatch_time(DISPATCH_TIME_NOW, step_ms * NSEC_PER_MSEC)))
+    if (atomic_load_explicit(&process->ends, memory_order_acquire))
+      return true;
+  /* for the next one that waits for this command buffer */
+  dispatch_semaphore_signal(completed);
+  return true;
 }
 
 void

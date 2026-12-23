@@ -10,13 +10,13 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
 
 #ifndef DXMT_NATIVE
 #include <stdatomic.h>
-#include <stdbool.h>
 #include "wine/unix_process.h"
 
 @class WMTSharedEventListener;
@@ -67,6 +67,9 @@ void remove_converted(void *converted);
 
 /* Counts a command buffer until the GPU has completed it. The program is about to commit it. */
 void add_command_buffer(uint64_t cmdbuf);
+/* Waits until the GPU has completed a counted command buffer, but not past the program's end. Returns
+ * false at once for one that nobody counted. */
+bool wait_for_command_buffer(uint64_t cmdbuf);
 /* The program gives an event to another one, or got it from one. */
 void set_shares_events(void);
 
@@ -82,6 +85,7 @@ static inline void remove_reference(uint64_t object) {}
 static inline void add_open_encoder(uint64_t encoder, uint64_t cmdbuf) {}
 static inline void remove_open_encoder(uint64_t encoder) {}
 static inline void add_command_buffer(uint64_t cmdbuf) {}
+static inline bool wait_for_command_buffer(uint64_t cmdbuf) { return false; }
 static inline void set_shares_events(void) {}
 static inline void __wine_unix_lock_enter(void) {}
 static inline void __wine_unix_lock_leave(void) {}
