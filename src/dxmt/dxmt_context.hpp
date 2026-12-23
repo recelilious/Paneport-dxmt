@@ -14,6 +14,8 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Changed for Paneport on 2026-12-23: a command list that another one executes finds its queries.
  */
 
 #pragma once
@@ -791,6 +793,11 @@ public:
   popDeferredVisibilityQueries() {
     assert(!deferred_visibility_query_stack_.empty());
     deferred_visibility_query_stack_.pop_back();
+  }
+  Rc<VisibilityResultQuery> *
+  currentDeferredVisibilityQueries() {
+    assert(!deferred_visibility_query_stack_.empty());
+    return deferred_visibility_query_stack_.back();
   }
   Rc<VisibilityResultQuery>
   currentDeferredVisibilityQuery(uint32_t query_id) {
