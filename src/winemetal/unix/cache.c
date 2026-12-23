@@ -1,9 +1,11 @@
+// Changed for Paneport on 2026-12-22: serves several Windows processes that share one Unix process.
 // Changed for Paneport on 2026-12-22: finds the memory of a 32-bit caller through caller_pointer.h.
 #import <Foundation/Foundation.h>
 #include "sqlite3.h"
 #define WINEMETAL_API
 #include "../winemetal_thunks.h"
 #include "caller_pointer.h"
+#include "winemetal_process.h"
 
 @interface CacheReader : NSObject
 - (instancetype)initWithPath:(NSString *)path version:(uint64_t)version;
@@ -115,6 +117,9 @@ resolve_cache_dir(NSString *path, bool path_is_file) {
       NSLog(@"[CacheWriter] Failed to open file for locking %@", lockPath);
       return nil;
     }
+    // Counted, so that no thread leaves with a program that ends while it holds the lock, for
+    // which the next program would wait for ever.
+    __wine_unix_lock_enter();
     flock(fd, LOCK_EX);
 
     if (sqlite3_open_v2(
@@ -124,6 +129,7 @@ resolve_cache_dir(NSString *path, bool path_is_file) {
       NSLog(@"[CacheWriter] Failed to open DB: %s", sqlite3_errmsg(_db));
       flock(fd, LOCK_UN);
       close(fd);
+      __wine_unix_lock_leave();
       return nil;
     }
 
@@ -144,6 +150,7 @@ resolve_cache_dir(NSString *path, bool path_is_file) {
 
     flock(fd, LOCK_UN);
     close(fd);
+    __wine_unix_lock_leave();
 
     NSString *sqlSet = [NSString stringWithFormat:@"INSERT OR REPLACE INTO %@ (key, value) VALUES (?, ?);", tableName];
     if (sqlite3_prepare_v2(_db, sqlSet.UTF8String, -1, &_stmt, NULL) != SQLITE_OK) {
@@ -237,12 +244,20 @@ extern NSString* MTLGetShaderCachePath();
 int
 _WMTSetMetalShaderCachePath(void *obj) {
   struct unixcall_setmetalcachepath *params = obj;
-  NSString *path = [[NSString alloc] initWithCString:caller_pointer(obj, params->path.ptr)
-                                            encoding:NSUTF8StringEncoding];
-  NSString *resolved_path = resolve_cache_dir(path, false);
-  MTLSetShaderCachePath(resolved_path);
-  params->ret_success = [MTLGetShaderCachePath() isEqualToString:resolved_path];
-  [path release];
+  // Metal has one such path for the whole Unix process, and each Windows process in it sets one as
+  // soon as it loads dxgi.dll. The first path stays, and serves the programs that come later too,
+  // so that the cache does not move under a program that uses it. Each learns whether that worked.
+  static dispatch_once_t once;
+  static BOOL placed;
+  dispatch_once(&once, ^{
+    NSString *path = [[NSString alloc] initWithCString:caller_pointer(obj, params->path.ptr)
+                                              encoding:NSUTF8StringEncoding];
+    NSString *resolved_path = resolve_cache_dir(path, false);
+    MTLSetShaderCachePath(resolved_path);
+    placed = [MTLGetShaderCachePath() isEqualToString:resolved_path];
+    [path release];
+  });
+  params->ret_success = placed;
   return 0;
 }
 
