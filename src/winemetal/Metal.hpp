@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
+// Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
 #pragma once
 
 #include "./winemetal.h"
@@ -475,6 +476,15 @@ public:
   };
 
   void
+  setScissorRect(WMTScissorRect rect) {
+    struct wmtcmd_render_setscissorrect cmd;
+    cmd.type = WMTRenderCommandSetScissorRect;
+    cmd.next.set(nullptr);
+    cmd.scissor_rect = rect;
+    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
+  };
+
+  void
   waitForFence(Fence fence, WMTRenderStages before) {
     struct wmtcmd_render_fence_op cmd;
     cmd.type = WMTRenderCommandWaitForFence;
@@ -571,8 +581,8 @@ public:
 class MetalLayer : public Object {
 public:
   MetalDrawable
-  nextDrawable() {
-    return MetalDrawable{MetalLayer_nextDrawable(handle)};
+  nextDrawable(WMTDrawablePicture &picture) {
+    return MetalDrawable{MetalLayer_nextDrawable(handle, &picture)};
   };
 
   void

@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-03: presents into no drawable when the layer gives none.
+// Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
 
 #include <algorithm>
 #include "Metal.hpp"
@@ -157,7 +158,8 @@ Presenter::encodeCommands(
     std::function<void(WMT::RenderCommandEncoder)> &&wait_fences,
     std::function<void(WMT::RenderCommandEncoder)> &&update_fences
 ) {
-  auto drawable = layer_.nextDrawable();
+  WMTDrawablePicture picture;
+  auto drawable = layer_.nextDrawable(picture);
   if (!drawable) {
     // The display is gone or another window has it. An empty pass keeps the fences in order.
     if (!offscreen_) {
@@ -188,7 +190,8 @@ Presenter::encodeCommands(
 
   WMTRenderPassInfo info;
   WMT::InitializeRenderPassInfo(info);
-  info.colors[0].load_action = WMTLoadActionDontCare;
+  info.colors[0].load_action = picture.is_part ? WMTLoadActionClear : WMTLoadActionDontCare;
+  info.colors[0].clear_color = {0.0, 0.0, 0.0, 1.0};
   info.colors[0].store_action = WMTStoreActionStore;
   info.colors[0].texture = drawable.texture();
   auto encoder = cmdbuf.renderCommandEncoder(info);
@@ -200,12 +203,20 @@ Presenter::encodeCommands(
   double height = layer_props_.drawable_height;
 
   encoder.setFragmentBytes(&metadata, sizeof(metadata), 0);
-  if (backbuffer.width() == (uint64_t)width && backbuffer.height() == (uint64_t)height) {
+  // The blit reads the back buffer at the drawable's position, so it cannot draw into a part.
+  if (!picture.is_part && backbuffer.width() == (uint64_t)width && backbuffer.height() == (uint64_t)height) {
     encoder.setRenderPipelineState(present_blit_);
   } else {
     encoder.setRenderPipelineState(present_scale_);
   }
-  encoder.setViewport({0, 0, width, height, 0, 1});
+  if (picture.is_part) {
+    encoder.setViewport(
+        {(double)picture.x, (double)picture.y, (double)picture.width, (double)picture.height, 0, 1}
+    );
+    encoder.setScissorRect({picture.x, picture.y, picture.width, picture.height});
+  } else {
+    encoder.setViewport({0, 0, width, height, 0, 1});
+  }
   encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
   update_fences(encoder);
   encoder.endEncoding();

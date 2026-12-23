@@ -330,8 +330,12 @@ float3 to_srgb(float3 linear) {
   float4 output = float4(0);
   if (present_backbuffer_is_ms) {
     const uint count = source_ms.get_num_samples();
+    // Changed for Paneport on 2026-12-23: a multisampled image can go to a part of the drawable or to another size.
+    const uint2 size = uint2(source_ms.get_width(), source_ms.get_height());
+    const uint2 texel = present_backbuffer_size_matched ? uint2(input.position.xy)
+                                                        : min(uint2(input.uv * float2(size)), size - 1);
     for (uint i = 0; i < count; i++) {
-      output += source_ms.read(uint2(input.position.xy), i);
+      output += source_ms.read(texel, i);
     }
     output /= count;
   } else {
