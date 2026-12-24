@@ -1,6 +1,7 @@
 // Changed for Paneport on 2026-12-03: a swapchain without a view fails instead of ending the process.
 // Changed for Paneport on 2026-12-22: spatial upscaling to the size of the screen, with a fallback where MetalFX cannot scale.
 // Changed for Paneport on 2026-12-23: a window that covers only a part of the monitor is scaled in its own shape.
+// Changed for Paneport on 2026-12-24: ResizeBuffers keeps the buffer count that it is given.
 #include "d3d11_swapchain.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
@@ -494,7 +495,9 @@ public:
   STDMETHODCALLTYPE
   ResizeBuffers(UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT Format,
                 UINT flags) final {
-    /* BufferCount ignored */
+    /* The count is kept for GetDesc alone. There is one back buffer whatever it says. 0 keeps the count. */
+    if (BufferCount)
+      desc_.BufferCount = BufferCount;
     if (Width == 0 || Height == 0) {
       wsi::getWindowSize(hWnd, &desc_.Width, &desc_.Height);
     } else {
