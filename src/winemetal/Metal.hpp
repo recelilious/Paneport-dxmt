@@ -2,6 +2,7 @@
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 // Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
 // Changed for Paneport on 2026-12-24: functions return Reference in a register.
+// Changed for Paneport on 2026-12-24: a command buffer tells when the GPU started it.
 #pragma once
 
 #include "./winemetal.h"
@@ -677,6 +678,11 @@ public:
   LogContainer
   logs() {
     return LogContainer{MTLCommandBuffer_logs(handle)};
+  }
+
+  uint64_t
+  gpuStartTime() {
+    return MTLCommandBuffer_property(handle, WMTCommandBufferPropertyGPUStartTime);
   }
 
   uint64_t

@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-24: the finish thread logs how long the GPU worked.
 /*
  * Copyright 2026 Feifan He for CodeWeavers
  * Copyright 2026 Marc-Aurel Zent for CodeWeavers
@@ -19,6 +20,7 @@
 
 #include "dxmt_command_queue.hpp"
 #include "Metal.hpp"
+#include "dxmt_gpu_time.hpp"
 #include "dxmt_statistics.hpp"
 #include "util_env.hpp"
 #include "util_win32_compat.h"
@@ -188,6 +190,7 @@ uint32_t
 CommandQueue::WaitForFinishThread() {
   env::setThreadName("dxmt-finish-thread");
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+  GpuTimeLog gpu_time;
   uint64_t internal_seq = 1;
   while (!stopped.load()) {
     ready_for_commit.wait(internal_seq, std::memory_order_acquire);
@@ -206,8 +209,18 @@ CommandQueue::WaitForFinishThread() {
       }
     }
 
-    if (chunk.signal_frame_latency_fence_ != ~0ull)
+    bool presents = chunk.signal_frame_latency_fence_ != ~0ull;
+    if (presents)
       frame_latency_fence_.signal(chunk.signal_frame_latency_fence_);
+
+    GpuTimeLog::Report report;
+    if (gpu_time.add(chunk.attached_cmdbuf.gpuStartTime(), chunk.attached_cmdbuf.gpuEndTime(), presents, report))
+      Logger::info(
+          str::format(
+              "GPU time: ", report.busy_ms, " ms of ", report.window_ms, " ms, ", report.command_buffers,
+              " command buffers, ", report.frames, " frames"
+          )
+      );
 
     chunk.reset();
     cpu_coherent.signal(internal_seq);
