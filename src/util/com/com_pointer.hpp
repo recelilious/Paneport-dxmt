@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-24: functions return Com in a register.
 /*
  * This file is part of DXMT, Copyright (c) 2023 Feifan He
  *
@@ -55,8 +56,11 @@ template <typename T> struct ComRef_<T, false> {
  *
  * Implements automatic reference
  * counting for COM objects.
+ *
+ * trivial_abi: a function returns the class in a register. Through memory, clang 23 gives the function
+ * the ARM64EC entry thunk of one that returns a plain pointer, which passes its arguments on shifted.
  */
-template <typename T, bool Public = true> class Com {
+template <typename T, bool Public = true> class [[clang::trivial_abi]] Com {
   using ComRef = ComRef_<T, Public>;
 
   template <typename T2, bool Public2> friend class Com;

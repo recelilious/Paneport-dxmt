@@ -1,6 +1,7 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
 // Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
+// Changed for Paneport on 2026-12-24: functions return Reference in a register.
 #pragma once
 
 #include "./winemetal.h"
@@ -63,7 +64,9 @@ public:
   }
 };
 
-template <typename Class> class Reference : public Class {
+// trivial_abi: a function returns the class in a register. Through memory, clang 23 gives the function
+// the ARM64EC entry thunk of one that returns a plain pointer, which passes its arguments on shifted.
+template <typename Class> class [[clang::trivial_abi]] Reference : public Class {
 public:
   Reference() {
     this->handle = NULL_OBJECT_HANDLE;

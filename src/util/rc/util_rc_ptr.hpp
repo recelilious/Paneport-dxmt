@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-24: functions return Rc in a register.
 /*
  * This file is part of DXMT, Copyright (c) 2023 Feifan He
  *
@@ -21,8 +22,11 @@ namespace dxmt {
  * This only requires the given type to implement \c incRef
  * and \c decRef methods that adjust the reference count.
  * \tparam T Object type
+ *
+ * trivial_abi: a function returns the class in a register. Through memory, clang 23 gives the function
+ * the ARM64EC entry thunk of one that returns a plain pointer, which passes its arguments on shifted.
  */
-template <typename T> class Rc {
+template <typename T> class [[clang::trivial_abi]] Rc {
   template <typename Tx> friend class Rc;
 
 public:
