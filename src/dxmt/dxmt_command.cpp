@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
+// Changed for Paneport on 2026-12-24: a tile barrier also puts back that the draw has no pipeline.
 #include "dxmt_command.hpp"
 #include "Metal.hpp"
 #include "dxmt_context.hpp"
@@ -405,11 +406,10 @@ TileBarrierContext::dispatch() {
     cmd_dispatch.width = kBarrierTileSize;
     cmd_dispatch.height = kBarrierTileSize;
 
-    if (auto pso_recover = ctx_.currentRenderEncoder()->last_pso) {
-      auto &cmd_recover = ctx_.encodeRenderCommand<wmtcmd_render_setpso>();
-      cmd_recover.type = WMTRenderCommandSetPSO;
-      cmd_recover.pso = pso_recover;
-    }
+    /* A null handle if Metal refused the draw's pipeline, so that the draw does not use the tile one. */
+    auto &cmd_recover = ctx_.encodeRenderCommand<wmtcmd_render_setpso>();
+    cmd_recover.type = WMTRenderCommandSetPSO;
+    cmd_recover.pso = ctx_.currentRenderEncoder()->last_pso;
   }
 }
 

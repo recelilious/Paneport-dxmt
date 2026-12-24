@@ -3,6 +3,7 @@
 // Changed for Paneport on 2026-12-03: presents through wineios.drv when the session has that display driver.
 // Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
 // Changed for Paneport on 2026-12-20: sends the selectors that a device or a system may lack only to objects that respond to them, and catches the Objective-C and C++ exceptions of every unix call.
+// Changed for Paneport on 2026-12-24: leaves out draws and dispatches while the encoder has no pipeline.
 // Changed for Paneport on 2026-12-22 and 2026-12-23: lists the event listeners of each Windows process, whose end stops their threads and the waits for shared events and command buffers, and what it holds of Metal and of the shader converter, which its end gives back.
 // Changed for Paneport on 2026-12-22: finds the memory of a 32-bit caller through caller_pointer.h.
 // Changed for Paneport on 2026-12-22: the spatial scaler takes a color mode and reports the texture usages that it needs.
@@ -864,24 +865,32 @@ _MTLComputeCommandEncoder_encodeCommands(void *obj) {
   const struct wmtcmd_base *next = caller_pointer(obj, params->cmd_head.ptr);
   id<MTLComputeCommandEncoder> encoder = (id<MTLComputeCommandEncoder>)params->encoder;
   MTLSize threadgroup_size = {0, 0, 0};
+  /* A dispatch without a pipeline hangs the GPU. A null handle means that Metal refused it. */
+  bool has_pipeline = false;
   while (next) {
     switch ((enum WMTComputeCommandType)next->type) {
     default:
       assert(!next->type && "unhandled compute command type");
       break;
     case WMTComputeCommandDispatch: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_compute_dispatch *body = (struct wmtcmd_compute_dispatch *)next;
       [encoder dispatchThreadgroups:MTLSizeMake(body->size.width, body->size.height, body->size.depth)
               threadsPerThreadgroup:threadgroup_size];
       break;
     }
     case WMTComputeCommandDispatchThreads: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_compute_dispatch *body = (struct wmtcmd_compute_dispatch *)next;
       [encoder dispatchThreads:MTLSizeMake(body->size.width, body->size.height, body->size.depth)
           threadsPerThreadgroup:threadgroup_size];
       break;
     }
     case WMTComputeCommandDispatchIndirect: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_compute_dispatch_indirect *body = (struct wmtcmd_compute_dispatch_indirect *)next;
       [encoder dispatchThreadgroupsWithIndirectBuffer:(id<MTLBuffer>)body->indirect_args_buffer
                                  indirectBufferOffset:body->indirect_args_offset
@@ -890,7 +899,9 @@ _MTLComputeCommandEncoder_encodeCommands(void *obj) {
     }
     case WMTComputeCommandSetPSO: {
       struct wmtcmd_compute_setpso *body = (struct wmtcmd_compute_setpso *)next;
-      [encoder setComputePipelineState:(id<MTLComputePipelineState>)body->pso];
+      has_pipeline = body->pso != 0;
+      if (has_pipeline)
+        [encoder setComputePipelineState:(id<MTLComputePipelineState>)body->pso];
       threadgroup_size.width = body->threadgroup_size.width;
       threadgroup_size.height = body->threadgroup_size.height;
       threadgroup_size.depth = body->threadgroup_size.depth;
@@ -937,6 +948,8 @@ _MTLComputeCommandEncoder_encodeCommands(void *obj) {
       break;
     }    
     case WMTComputeCommandExecuteCommandsInBuffer: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_compute_executecommands *body = (struct wmtcmd_compute_executecommands *)next;
       [encoder executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)body->indirect_command_buffer
                              withRange:NSMakeRange(body->location, body->length)];
@@ -954,6 +967,9 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
   struct unixcall_generic_obj_cmd_noret *params = obj;
   const struct wmtcmd_base *next = caller_pointer(obj, params->cmd_head.ptr);
   id<MTLRenderCommandEncoder> encoder = (id<MTLRenderCommandEncoder>)params->encoder;
+  /* A draw without a pipeline hangs the GPU. A null handle means that Metal refused it. This starts
+   * as true because DXMT may set a pipeline in one call and draw with it in the next one. */
+  bool has_pipeline = true;
   while (next) {
     switch ((enum WMTRenderCommandType)next->type) {
     default:
@@ -1039,7 +1055,9 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
     }
     case WMTRenderCommandSetPSO: {
       struct wmtcmd_render_setpso *body = (struct wmtcmd_render_setpso *)next;
-      [encoder setRenderPipelineState:(id<MTLRenderPipelineState>)body->pso];
+      has_pipeline = body->pso != 0;
+      if (has_pipeline)
+        [encoder setRenderPipelineState:(id<MTLRenderPipelineState>)body->pso];
       break;
     }
     case WMTRenderCommandSetDSSO: {
@@ -1075,6 +1093,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDraw: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_draw *body = (struct wmtcmd_render_draw *)next;
       [encoder drawPrimitives:(MTLPrimitiveType)body->primitive_type
                   vertexStart:body->vertex_start
@@ -1084,6 +1104,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDrawIndexed: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_draw_indexed *body = (struct wmtcmd_render_draw_indexed *)next;
       [encoder drawIndexedPrimitives:(MTLPrimitiveType)body->primitive_type
                           indexCount:body->index_count
@@ -1096,6 +1118,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDrawIndirect: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_draw_indirect *body = (struct wmtcmd_render_draw_indirect *)next;
       [encoder drawPrimitives:(MTLPrimitiveType)body->primitive_type
                 indirectBuffer:(id<MTLBuffer>)body->indirect_args_buffer
@@ -1103,6 +1127,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDrawIndexedIndirect: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_draw_indexed_indirect *body = (struct wmtcmd_render_draw_indexed_indirect *)next;
       [encoder drawIndexedPrimitives:(MTLPrimitiveType)body->primitive_type
                            indexType:(MTLIndexType)body->index_type
@@ -1113,6 +1139,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDrawMeshThreadgroups: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_draw_meshthreadgroups *body = (struct wmtcmd_render_draw_meshthreadgroups *)next;
       [encoder drawMeshThreadgroups:MTLSizeMake(
                                         body->threadgroup_per_grid.width, body->threadgroup_per_grid.height,
@@ -1129,6 +1157,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDrawMeshThreadgroupsIndirect: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_draw_meshthreadgroups_indirect *body =
           (struct wmtcmd_render_draw_meshthreadgroups_indirect *)next;
       [encoder drawMeshThreadgroupsWithIndirectBuffer:(id<MTLBuffer>)body->indirect_args_buffer
@@ -1162,6 +1192,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDXMTGeometryDraw: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_dxmt_geometry_draw *body = (struct wmtcmd_render_dxmt_geometry_draw *)next;
       [encoder setObjectBufferOffset:body->draw_arguments_offset atIndex:SM50_BINDING_INDEX_DRAW_ARGUMENTS];
       [encoder drawMeshThreadgroups:MTLSizeMake(body->warp_count, body->instance_count, 1)
@@ -1170,6 +1202,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDXMTGeometryDrawIndexed: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_dxmt_geometry_draw_indexed *body = (struct wmtcmd_render_dxmt_geometry_draw_indexed *)next;
       [encoder setObjectBuffer:(id<MTLBuffer>)body->index_buffer
                         offset:body->index_buffer_offset
@@ -1181,6 +1215,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDXMTGeometryDrawIndirect: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_dxmt_geometry_draw_indirect *body = (struct wmtcmd_render_dxmt_geometry_draw_indirect *)next;
       [encoder setObjectBuffer:(id<MTLBuffer>)body->indirect_args_buffer
                         offset:body->indirect_args_offset
@@ -1195,6 +1231,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDXMTGeometryDrawIndexedIndirect: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_dxmt_geometry_draw_indexed_indirect *body =
           (struct wmtcmd_render_dxmt_geometry_draw_indexed_indirect *)next;
       [encoder setObjectBuffer:(id<MTLBuffer>)body->index_buffer
@@ -1213,6 +1251,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDXMTTessellationMeshDraw: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_dxmt_tessellation_mesh_draw *body = (struct wmtcmd_render_dxmt_tessellation_mesh_draw *)next;
       [encoder setObjectBufferOffset:body->draw_arguments_offset atIndex:SM50_BINDING_INDEX_DRAW_ARGUMENTS];
       [encoder drawMeshThreadgroups:MTLSizeMake(body->patch_per_mesh_instance, body->instance_count, 1)
@@ -1221,6 +1261,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDXMTTessellationMeshDrawIndexed: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_dxmt_tessellation_mesh_draw_indexed *body =
           (struct wmtcmd_render_dxmt_tessellation_mesh_draw_indexed *)next;
       [encoder setObjectBuffer:(id<MTLBuffer>)body->index_buffer
@@ -1234,6 +1276,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
     }
 
     case WMTRenderCommandDXMTTessellationMeshDrawIndirect: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_dxmt_tessellation_mesh_draw_indirect *body = (struct wmtcmd_render_dxmt_tessellation_mesh_draw_indirect *)next;
       [encoder setObjectBuffer:(id<MTLBuffer>)body->indirect_args_buffer
                         offset:body->indirect_args_offset
@@ -1248,6 +1292,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandDXMTTessellationMeshDrawIndexedIndirect: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_dxmt_tessellation_mesh_draw_indexed_indirect *body =
           (struct wmtcmd_render_dxmt_tessellation_mesh_draw_indexed_indirect *)next;
       [encoder setObjectBuffer:(id<MTLBuffer>)body->index_buffer
@@ -1299,6 +1345,8 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       break;
     }
     case WMTRenderCommandExecuteCommandsInBuffer: {
+      if (!has_pipeline)
+        break;
       struct wmtcmd_render_executecommands *body = (struct wmtcmd_render_executecommands *)next;
       [encoder executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)body->indirect_command_buffer
                              withRange:NSMakeRange(body->location, body->length)];

@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-03: keeps the latest GPU end time without a thread_local variable.
 // Changed for Paneport on 2026-12-22: the results that a 32-bit build shares with the CPU fill whole pages.
+// Changed for Paneport on 2026-12-24: that memory starts as zeros.
 #pragma once
 
 #include <atomic>
@@ -11,6 +12,7 @@
 #include <atomic>
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -175,6 +177,9 @@ public:
 #ifdef __i386__
         visibility_result_heap_info.length = align(visibility_result_heap_info.length, DXMT_PAGE_SIZE);
         visibility_result_heap_info.memory.set(wsi::aligned_malloc(visibility_result_heap_info.length, DXMT_PAGE_SIZE));
+        /* A query whose draws are all left out gets no result written. */
+        if (void *results = visibility_result_heap_info.memory.get())
+          memset(results, 0, visibility_result_heap_info.length);
 #endif
         visibility_result_heap = device.newBuffer(visibility_result_heap_info);
       }
