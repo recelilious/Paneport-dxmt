@@ -15,7 +15,8 @@
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
- * Changed for Paneport on 2026-12-31: helpers for atomics that must not run past the end of a view.
+ * Changed for Paneport on 2026-12-31: helpers for atomics that must not run past the end of a view, and for the level
+ * of detail bias of a sampler.
  */
 
 #pragma once
@@ -477,6 +478,8 @@ public:
   }
 
   llvm::Value *ClampArrayIndex(llvm::Value *ShaderValue, llvm::Value *Metadata);
+
+  llvm::Value *ScaleByLODBias(llvm::Value *Vector, llvm::Value *Bias);
 
   llvm::Value *GetSamplePos(llvm::Value *SampleCount, llvm::Value *Index);
 

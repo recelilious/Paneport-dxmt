@@ -16,7 +16,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-23: drops writes past the end of a typed buffer (upstream's fix).
- * Changed for Paneport on 2026-12-31: atomics past the end of a view or on a counter that is not bound do nothing.
+ * Changed for Paneport on 2026-12-31: atomics past the end of a view or on a counter that is not bound do nothing. The
+ * level of detail bias of a sampler counts for samples with gradients and for the calculated level too.
  */
 
 #include "dxbc_converter_base.hpp"
@@ -1544,6 +1545,17 @@ Converter::ClampArrayIndex(llvm::Value *ShaderValue, llvm::Value *Metadata) {
   return air.CreateIntBinOp(AIRBuilder::min, positive_integer, max_index, true);
 }
 
+/**
+The level of detail is the logarithm of how far the coordinate moves from pixel to pixel, so what the bias adds to the
+level is a factor for the coordinate or its gradients.
+*/
+llvm::Value *
+Converter::ScaleByLODBias(llvm::Value *Vector, llvm::Value *Bias) {
+  auto Scale = air.CreateFPUnOp(llvm::air::AIRBuilder::exp2, Bias);
+  auto TyVector = llvm::cast<llvm::FixedVectorType>(Vector->getType());
+  return ir.CreateFMul(Vector, ir.CreateVectorSplat(TyVector->getNumElements(), Scale));
+}
+
 void
 Converter::operator()(const InstSample &sample) {
   using namespace llvm::air;
@@ -1836,6 +1848,9 @@ Converter::operator()(const InstSampleDerivative &sample) {
     return;
   }
 
+  DDX = ScaleByLODBias(DDX, Sampler->Bias);
+  DDY = ScaleByLODBias(DDY, Sampler->Bias);
+
   auto [Value, Residency] = air.CreateSampleGrad(
       Tex->Texture, Tex->Handle, SamplerHandle, Coord, ArrayIndex, DDX, DDY, MinLODClamp, sample.offsets
   );
@@ -2035,6 +2050,7 @@ Converter::operator()(const InstCalcLOD &lod) {
   auto MinLODClamp = DecodeTextureMinLODClamp(Tex->Metadata);
 
   llvm::Value *Coord = nullptr;
+  bool IsCube = false;
 
   switch (Tex->Logical) {
   case Texture::texture1d:
@@ -2057,12 +2073,28 @@ Converter::operator()(const InstCalcLOD &lod) {
   case Texture::depthcube_array:
     Coord = LoadOperand(lod.src_address, kMaskVecXYZ);
     SamplerHandle = Sampler->HandleCube;
+    IsCube = true;
     break;
   default:
     return;
   }
 
+  if (!IsCube)
+    Coord = ScaleByLODBias(Coord, Sampler->Bias);
+
   auto [Clamped, Unclamped] = air.CreateCalculateLOD(Tex->Texture, Tex->Handle, SamplerHandle, Coord);
+
+  if (IsCube) {
+    // The length of a direction has no effect, so the bias comes in afterwards. MinLOD and MaxLOD of the sampler are
+    // not known here: with a bias, only the mips that the texture has limit the clamped level.
+    auto MipCount = air.CreateTextureQuery(Tex->Texture, Tex->Handle, Texture::num_mip_levels, ir.getInt32(0));
+    auto LastMip = air.CreateConvertToFloat(ir.CreateSub(MipCount, ir.getInt32(1)));
+    Unclamped = ir.CreateFAdd(Unclamped, Sampler->Bias);
+    auto Biased = air.CreateFPBinOp(
+        AIRBuilder::fmin, air.CreateFPBinOp(AIRBuilder::fmax, Unclamped, air.getFloat(0)), LastMip
+    );
+    Clamped = ir.CreateSelect(ir.CreateFCmpOEQ(Sampler->Bias, air.getFloat(0)), Clamped, Biased);
+  }
 
   Clamped = air.CreateFPBinOp(AIRBuilder::fmax, MinLODClamp, Clamped);
 
