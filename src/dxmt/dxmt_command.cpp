@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-24: a tile barrier also puts back that the draw has no pipeline.
+// Changed for Paneport on 2026-12-31: a note on what is not known of the stencil view of a depth copy.
 #include "dxmt_command.hpp"
 #include "Metal.hpp"
 #include "dxmt_context.hpp"
@@ -281,6 +282,9 @@ DepthStencilBlitContext::copyFromTexture(
   auto depth_view = depth_stencil->createView(view_desc);
 
   view_desc.format = WMTPixelFormatX32_Stencil8;
+  // Metal asks for the usage PixelFormatView for a view of another format, which a typed depth
+  // texture does not have. Not tried with Metal's validation layer whether this view needs it.
+  // The usage is not set for every depth buffer, as it may cost their compression.
   auto stencil_view = depth_stencil->createView(view_desc);
 
   ctx_.startComputePass(0);
