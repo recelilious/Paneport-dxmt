@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-31: stream output goes to the buffer of its output slot, behind what the draws and
-// instances before wrote, and not past the number of vertices that the draw may write.
+// instances before wrote, and not past the number of vertices that the draw may write. A register that the shader does
+// not have is not read.
 #include "dxbc_io_helper.hpp"
 #include "../airconv_error.hpp"
 #include "../dxbc_converter.hpp"
@@ -402,7 +403,9 @@ IOHelper::PopulateOutputStreamOutput(
   auto output_regs = ir.CreateBitOrPointerCast(io.output.ptr_int4, llvm::PointerType::get(types._int, 0));
   for (unsigned i = 0; i < vertex_so->num_elements; i++) {
     auto &element = vertex_so->elements[i];
-    if (element.reg_id == 0xffffffff)
+    /* The registers are those of the code that the layout was made from. For a real geometry shader that is not this
+       code, and one behind the outputs of this shader would be read from outside of them. */
+    if (element.reg_id >= io.output_element_count)
       continue;
     auto ptr = ir.CreateConstGEP1_32(types._int, output_regs, (unsigned)(element.reg_id * 4 + element.component));
     auto stride = air.getInt(vertex_so->strides[element.output_slot]);

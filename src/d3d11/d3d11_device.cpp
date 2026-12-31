@@ -25,6 +25,7 @@
 #include "ftl.hpp"
 #include "d3d11_resource.hpp"
 #include "dxgi_object.hpp"
+#include <algorithm>
 #include <memory>
 #include "d3d11_4.h"
 #include "util_win32_compat.h"
@@ -277,10 +278,12 @@ public:
     if (!pShaderBytecode)
       return E_INVALIDARG;
     /* The code of the shader before the geometry shader stands for no geometry shader: that shader writes the
-       output itself. A real geometry shader that rasterizes nothing takes that way too, as before: it works for one
-       that only passes its points on. */
+       output itself. A real geometry shader that rasterizes nothing and writes slot 0 alone takes that way too, as
+       before: it works for one that only passes its points on. */
     bool real_geometry_shader = IsGeometryShaderBytecode(pShaderBytecode);
-    if (!real_geometry_shader || (NumEntries > 0 && RasterizedStream == D3D11_SO_NO_RASTERIZED_STREAM)) {
+    if (!real_geometry_shader ||
+        (NumEntries > 0 && RasterizedStream == D3D11_SO_NO_RASTERIZED_STREAM &&
+         std::all_of(pSODeclaration, pSODeclaration + NumEntries, [](auto &entry) { return !entry.OutputSlot; }))) {
       WARN("Emulate stream output");
 
       Com<IMTLD3D11StreamOutputLayout> so_layout;
