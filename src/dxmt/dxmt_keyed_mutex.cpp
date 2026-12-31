@@ -14,6 +14,8 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Changed for Paneport on 2026-12-31: a mutex works in its own device where the system shares no events.
  */
 
 #include "dxmt_keyed_mutex.hpp"
@@ -69,15 +71,16 @@ KeyedMutex::create(WMT::Device device) {
   auto event = device.newSharedEvent();
 
   mach_port_t mach_port = event.createMachPort();
-  if (!mach_port) {
-    ERR("KeyedMutex: Failed to create mach port.");
-    return {};
-  }
-  char mach_port_name[54];
-  makeUniqueName(mach_port_name);
-  if (!WMTBootstrapRegister(mach_port_name, mach_port)) {
-    ERR("KeyedMutex: Failed to register mach port.");
-    return {};
+  char mach_port_name[54] = {};
+  if (mach_port) {
+    makeUniqueName(mach_port_name);
+    if (!WMTBootstrapRegister(mach_port_name, mach_port)) {
+      ERR("KeyedMutex: Failed to register mach port.");
+      return {};
+    }
+  } else {
+    // iOS shares no event. The device that made the mutex can use it all the same, and no other one can open it.
+    WARN("KeyedMutex: this system shares no events, another device cannot open this mutex");
   }
   create.pPrivateRuntimeData = mach_port_name;
   create.PrivateRuntimeDataSize = sizeof(mach_port_name);

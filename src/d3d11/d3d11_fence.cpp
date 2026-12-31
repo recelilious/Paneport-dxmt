@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: a shared fence works in its own device where the system shares no events.
 #include "d3d11_fence.hpp"
 #include "d3d11_device_child.hpp"
 #include "d3d11_resource.hpp"
@@ -109,25 +110,25 @@ CreateFence(MTLD3D11Device *pDevice, UINT64 InitialValue, D3D11_FENCE_FLAG Flags
     }
     local_kmt = create.hSyncObject;
 
-    mach_port_t mach_port = event.createMachPort();
-    if (!mach_port) {
-      ERR("D3D11Fence: Failed to create mach port for shared fence");
-      return E_FAIL;
-    }
-    char mach_port_name[54];
-    MakeUniqueSharedName(mach_port_name);
-    if (!WMTBootstrapRegister(mach_port_name, mach_port)) {
-      ERR("D3D11Fence: Failed to register mach port for shared fence");
-      return E_FAIL;
-    }
-    D3DKMT_ESCAPE escape = {};
-    escape.Type = D3DKMT_ESCAPE_UPDATE_RESOURCE_WINE;
-    escape.pPrivateDriverData = mach_port_name;
-    escape.PrivateDriverDataSize = sizeof(mach_port_name);
-    escape.hContext = local_kmt;
-    if (!D3DKMTEscape(&escape)) {
-      ERR("D3D11Fence: Failed to escape mach port for shared fence");
-      return E_FAIL;
+    if (mach_port_t mach_port = event.createMachPort()) {
+      char mach_port_name[54];
+      MakeUniqueSharedName(mach_port_name);
+      if (!WMTBootstrapRegister(mach_port_name, mach_port)) {
+        ERR("D3D11Fence: Failed to register mach port for shared fence");
+        return E_FAIL;
+      }
+      D3DKMT_ESCAPE escape = {};
+      escape.Type = D3DKMT_ESCAPE_UPDATE_RESOURCE_WINE;
+      escape.pPrivateDriverData = mach_port_name;
+      escape.PrivateDriverDataSize = sizeof(mach_port_name);
+      escape.hContext = local_kmt;
+      if (!D3DKMTEscape(&escape)) {
+        ERR("D3D11Fence: Failed to escape mach port for shared fence");
+        return E_FAIL;
+      }
+    } else {
+      // iOS shares no event. The fence works for this device, and only opening it from another one fails.
+      WARN("D3D11Fence: this system shares no fences, another device cannot open this one");
     }
   }
   event.signalValue(InitialValue);
