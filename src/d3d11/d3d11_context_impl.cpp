@@ -27,8 +27,8 @@
  *
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
  * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
- * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw
- * without a vertex shader is left out. A pipeline that reads the indices itself is made for their format.
+ * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw without a vertex shader is left out.
+ * A pipeline that reads the indices itself is made for their format, and the table of vertex buffers for the layout.
  */
 
 #include "Metal.hpp"
@@ -3415,7 +3415,8 @@ public:
       return;
 
     auto &VertexBuffers = state_.InputAssembler.VertexBuffers;
-    if (!VertexBuffers.any_dirty_masked((uint64_t)slot_mask))
+    // The table has an entry for each slot of the layout and none for the others, so it fits no other set of slots
+    if (slot_mask == vertex_buffer_table_slots_ && !VertexBuffers.any_dirty_masked((uint64_t)slot_mask))
       return;
 
     uint32_t num_slots = __builtin_popcount(slot_mask);
@@ -3432,6 +3433,7 @@ public:
     }
 
     VertexBuffers.clear_dirty_mask(slot_mask);
+    vertex_buffer_table_slots_ = slot_mask;
   }
 
   /**
@@ -5350,6 +5352,7 @@ protected:
   CommandBufferState previous_render_pipeline_state = CommandBufferState::Idle;
   // of the ready pipeline with a geometry shader or tessellation
   SM50_INDEX_BUFFER_FORMAT mesh_pipeline_index_format_ = SM50_INDEX_BUFFER_FORMAT_NONE;
+  uint32_t vertex_buffer_table_slots_ = 0; // of the table of vertex buffers that was encoded last
   bool stream_output_only_pass_ = false; // the current pass has no attachment and no UAV
   ContextInternalState &ctx_state;
   ContextInternalState::device_mutex_t &mutex;
