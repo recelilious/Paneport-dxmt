@@ -16,6 +16,9 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-23: drops writes past the end of a typed buffer (upstream's fix).
+ * Changed for Paneport on 2026-12-31: atomics past the end of a view or on a counter that is not bound do nothing. The
+ * level of detail bias of a sampler counts for samples with gradients and for the calculated level too. A typed buffer
+ * can have elements of three numbers.
  */
 
 #include "dxbc_converter_base.hpp"
@@ -1366,14 +1369,19 @@ Converter::operator()(const InstLoad &load) {
   llvm::Value *SampleIndex = nullptr;
   llvm::Constant *Offset = nullptr;
   llvm::Value *OOB = nullptr;
+  llvm::Value *ThreeNumbers = nullptr;
 
   switch (Tex->Logical) {
-  case Texture::texture_buffer:
-    Address = LoadOperand(load.src_address, kMaskComponentX);
-    Offset = air.getInt(load.offsets[0]);
-    OOB = ir.CreateICmpUGE(ir.CreateAdd(Address, Offset), DecodeTextureBufferElement(Tex->Metadata));
+  case Texture::texture_buffer: {
+    auto Elements = DecodeTextureBufferElement(Tex->Metadata);
+    Address = ir.CreateAdd(LoadOperand(load.src_address, kMaskComponentX), air.getInt(load.offsets[0]));
+    Offset = air.getInt(0);
+    OOB = ir.CreateICmpUGE(Address, ir.CreateAnd(Elements, ~SM50_TYPED_BUFFER_THREE_NUMBERS));
+    ThreeNumbers = ir.CreateIsNotNull(ir.CreateAnd(Elements, SM50_TYPED_BUFFER_THREE_NUMBERS));
+    Address = ir.CreateMul(Address, ir.CreateSelect(ThreeNumbers, air.getInt(3), air.getInt(1)));
     Address = ir.CreateAdd(Address, DecodeTextureBufferOffset(Tex->Metadata));
     break;
+  }
   case Texture::texture1d:
     Address = LoadOperand(load.src_address, kMaskComponentX);
     Address = ir.CreateInsertElement(llvm::ConstantInt::getNullValue(air.getIntTy(2)), Address, 0ull);
@@ -1427,6 +1435,35 @@ Converter::operator()(const InstLoad &load) {
 
   auto [Value, Residency] =
       air.CreateRead(Tex->Texture, Tex->Handle, Address, ArrayIndex, SampleIndex, LOD, Tex->GlobalCoherent);
+
+  // Whether the elements have three numbers is a matter of the view, not of the shader. A load that takes only the
+  // first number, as from every Buffer<float>, needs no more.
+  if (ThreeNumbers && (MemoryAccessMask(GetMask(load.dst), Tex->Swizzle) & ~kMaskComponentX)) {
+    auto Before = ir.GetInsertBlock();
+    auto ReadMore = llvm::BasicBlock::Create(ir.getContext(), "read_three_numbers", Before->getParent());
+    auto Done = llvm::BasicBlock::Create(ir.getContext(), "read_done", Before->getParent());
+
+    ir.CreateCondBr(ThreeNumbers, ReadMore, Done);
+    ir.SetInsertPoint(ReadMore);
+    auto Element = Value;
+    for (uint32_t Component = 1; Component < 3; Component++) {
+      auto Next = ir.CreateSelect(OOB, Address, ir.CreateAdd(Address, air.getInt(Component)));
+      auto Number = air.CreateRead(
+          Tex->Texture, Tex->Handle, Next, ArrayIndex, SampleIndex, LOD, Tex->GlobalCoherent
+      ).first;
+      Element = ir.CreateInsertElement(Element, ir.CreateExtractElement(Number, (uint64_t)0), Component);
+    }
+    auto One = Value->getType()->getScalarType()->isFloatTy() ? (llvm::Constant *)air.getFloat(1.0f)
+                                                              : (llvm::Constant *)air.getInt(1);
+    Element = ir.CreateInsertElement(Element, One, 3);
+    ir.CreateBr(Done);
+
+    ir.SetInsertPoint(Done);
+    auto Result = ir.CreatePHI(Value->getType(), 2);
+    Result->addIncoming(Value, Before);
+    Result->addIncoming(Element, ReadMore);
+    Value = Result;
+  }
 
   StoreOperand(load.dst, MaskSwizzle(Value, GetMask(load.dst), Tex->Swizzle));
 }
@@ -1541,6 +1578,17 @@ Converter::ClampArrayIndex(llvm::Value *ShaderValue, llvm::Value *Metadata) {
   auto positive_integer = air.CreateIntBinOp(AIRBuilder::max, integer, ir.getInt32(0), true);
   auto max_index = ir.CreateSub(DecodeTextureArrayLength(Metadata), ir.getInt32(1));
   return air.CreateIntBinOp(AIRBuilder::min, positive_integer, max_index, true);
+}
+
+/**
+The level of detail is the logarithm of how far the coordinate moves from pixel to pixel, so what the bias adds to the
+level is a factor for the coordinate or its gradients.
+*/
+llvm::Value *
+Converter::ScaleByLODBias(llvm::Value *Vector, llvm::Value *Bias) {
+  auto Scale = air.CreateFPUnOp(llvm::air::AIRBuilder::exp2, Bias);
+  auto TyVector = llvm::cast<llvm::FixedVectorType>(Vector->getType());
+  return ir.CreateFMul(Vector, ir.CreateVectorSplat(TyVector->getNumElements(), Scale));
 }
 
 void
@@ -1835,6 +1883,9 @@ Converter::operator()(const InstSampleDerivative &sample) {
     return;
   }
 
+  DDX = ScaleByLODBias(DDX, Sampler->Bias);
+  DDY = ScaleByLODBias(DDY, Sampler->Bias);
+
   auto [Value, Residency] = air.CreateSampleGrad(
       Tex->Texture, Tex->Handle, SamplerHandle, Coord, ArrayIndex, DDX, DDY, MinLODClamp, sample.offsets
   );
@@ -2034,6 +2085,7 @@ Converter::operator()(const InstCalcLOD &lod) {
   auto MinLODClamp = DecodeTextureMinLODClamp(Tex->Metadata);
 
   llvm::Value *Coord = nullptr;
+  bool IsCube = false;
 
   switch (Tex->Logical) {
   case Texture::texture1d:
@@ -2056,12 +2108,28 @@ Converter::operator()(const InstCalcLOD &lod) {
   case Texture::depthcube_array:
     Coord = LoadOperand(lod.src_address, kMaskVecXYZ);
     SamplerHandle = Sampler->HandleCube;
+    IsCube = true;
     break;
   default:
     return;
   }
 
+  if (!IsCube)
+    Coord = ScaleByLODBias(Coord, Sampler->Bias);
+
   auto [Clamped, Unclamped] = air.CreateCalculateLOD(Tex->Texture, Tex->Handle, SamplerHandle, Coord);
+
+  if (IsCube) {
+    // The length of a direction has no effect, so the bias comes in afterwards. MinLOD and MaxLOD of the sampler are
+    // not known here: with a bias, only the mips that the texture has limit the clamped level.
+    auto MipCount = air.CreateTextureQuery(Tex->Texture, Tex->Handle, Texture::num_mip_levels, ir.getInt32(0));
+    auto LastMip = air.CreateConvertToFloat(ir.CreateSub(MipCount, ir.getInt32(1)));
+    Unclamped = ir.CreateFAdd(Unclamped, Sampler->Bias);
+    auto Biased = air.CreateFPBinOp(
+        AIRBuilder::fmin, air.CreateFPBinOp(AIRBuilder::fmax, Unclamped, air.getFloat(0)), LastMip
+    );
+    Clamped = ir.CreateSelect(ir.CreateFCmpOEQ(Sampler->Bias, air.getFloat(0)), Clamped, Biased);
+  }
 
   Clamped = air.CreateFPBinOp(AIRBuilder::fmax, MinLODClamp, Clamped);
 
@@ -2243,7 +2311,7 @@ Converter::operator()(const InstBufferInfo &bufinfo) {
       Value = ir.CreateUDiv(Value, ir.getInt32(Buf->StructureStride));
     }
   } else if (auto Tex = LoadTexture(bufinfo.src); Tex) {
-    Value = DecodeTextureBufferElement(Tex->Metadata);
+    Value = ir.CreateAnd(DecodeTextureBufferElement(Tex->Metadata), ~SM50_TYPED_BUFFER_THREE_NUMBERS);
   }
 
   StoreOperand(bufinfo.dst, Value);
@@ -2434,8 +2502,10 @@ Converter::operator()(const InstAtomicBinOp &atomic) {
 
   if (Buf) {
     auto IntPtrOffset = LoadAtomicOpAddress(Buf.getValue(), atomic.dst_address);
-    auto Ptr = ir.CreateGEP(ir.getInt32Ty(), Buf->Pointer, {IntPtrOffset});
-    auto Value = air.CreateAtomicRMW(Op, Ptr, LoadOperand(atomic.src, kMaskComponentX));
+    auto Operand = LoadOperand(atomic.src, kMaskComponentX);
+    auto Value = CreateAtomicWithBoundCheck(Buf.getValue(), IntPtrOffset, [&](llvm::Value *Ptr) {
+      return air.CreateAtomicRMW(Op, Ptr, Operand);
+    });
     StoreOperand(atomic.dst_original, Value);
     return;
   }
@@ -2493,12 +2563,14 @@ Converter::operator()(const InstAtomicImmCmpExchange &atomic) {
 
   if (Buf) {
     auto IntPtrOffset = LoadAtomicOpAddress(Buf.getValue(), atomic.dst_address);
-    auto Ptr = ir.CreateGEP(ir.getInt32Ty(), Buf->Pointer, {IntPtrOffset});
-    auto Value = ir.CreateAtomicCmpXchg(
-        Ptr, LoadOperand(atomic.src0, kMaskComponentX), LoadOperand(atomic.src1, kMaskComponentX), {},
-        AtomicOrdering::Monotonic, AtomicOrdering::Monotonic
-    );
-    StoreOperand(atomic.dst, ir.CreateExtractValue(Value, 0));
+    auto Compare = LoadOperand(atomic.src0, kMaskComponentX);
+    auto Operand = LoadOperand(atomic.src1, kMaskComponentX);
+    auto Value = CreateAtomicWithBoundCheck(Buf.getValue(), IntPtrOffset, [&](llvm::Value *Ptr) {
+      return ir.CreateExtractValue(
+          ir.CreateAtomicCmpXchg(Ptr, Compare, Operand, {}, AtomicOrdering::Monotonic, AtomicOrdering::Monotonic), 0
+      );
+    });
+    StoreOperand(atomic.dst, Value);
     return;
   }
 
@@ -2507,10 +2579,12 @@ Converter::operator()(const InstAtomicImmCmpExchange &atomic) {
   if (Tex) {
     llvm::Value *Address = nullptr;
     llvm::Value *ArrayIndex = nullptr;
+    llvm::Value *OOB = nullptr;
 
     switch (Tex->Logical) {
     case Texture::texture_buffer:
       Address = LoadOperand(atomic.dst_address, kMaskComponentX);
+      OOB = ir.CreateICmpUGE(Address, DecodeTextureBufferElement(Tex->Metadata));
       Address = ir.CreateAdd(Address, DecodeTextureBufferOffset(Tex->Metadata));
       break;
     case Texture::texture1d:
@@ -2535,6 +2609,8 @@ Converter::operator()(const InstAtomicImmCmpExchange &atomic) {
     default:
       return;
     }
+    if (OOB)
+      Address = ir.CreateSelect(OOB, llvm::ConstantInt::getAllOnesValue(Address->getType()), Address);
     auto [Value, Flag_DISCARDED] = air.CreateAtomicCmpXchg(
         Tex->Texture, Tex->Handle, Address, LoadOperand(atomic.src0, kMaskAll), LoadOperand(atomic.src1, kMaskAll),
         ArrayIndex
@@ -2553,7 +2629,9 @@ Converter::operator()(const InstAtomicImmIncrement &atomic) {
   if (!Ctr)
     return;
 
-  auto Value = air.CreateAtomicRMW(AtomicRMWInst::Add, Ctr->Pointer, ir.getInt32(1));
+  auto Value = CreateAtomicIf(ir.CreateIsNotNull(Ctr->Pointer), [&] {
+    return air.CreateAtomicRMW(AtomicRMWInst::Add, Ctr->Pointer, ir.getInt32(1));
+  });
   StoreOperand(atomic.dst, Value);
 }
 void
@@ -2565,9 +2643,11 @@ Converter::operator()(const InstAtomicImmDecrement &atomic) {
   if (!Ctr)
     return;
 
-  auto Value = air.CreateAtomicRMW(AtomicRMWInst::Sub, Ctr->Pointer, ir.getInt32(1));
-  // imm_atomic_consume returns new value
-  StoreOperand(atomic.dst, ir.CreateSub(Value, ir.getInt32(1)));
+  auto Value = CreateAtomicIf(ir.CreateIsNotNull(Ctr->Pointer), [&] {
+    // imm_atomic_consume returns new value
+    return ir.CreateSub(air.CreateAtomicRMW(AtomicRMWInst::Sub, Ctr->Pointer, ir.getInt32(1)), ir.getInt32(1));
+  });
+  StoreOperand(atomic.dst, Value);
 }
 
 llvm::Optional<InterpolantHandle>
@@ -2931,6 +3011,40 @@ Converter::CreateGEPInt32WithBoundCheck(AtomicBufferResourceHandle &Buffer, llvm
   return ir.CreateSelect(
       ir.CreateICmpULT(Index, ir.CreateLShr(ByteLength, 2)), Addr, llvm::Constant::getNullValue(Addr->getType())
   );
+}
+
+llvm::Value *
+Converter::CreateAtomicWithBoundCheck(
+    AtomicBufferResourceHandle &Buffer, llvm::Value *Index, llvm::function_ref<llvm::Value *(llvm::Value *)> Atomic
+) {
+  auto Addr = ir.CreateGEP(ir.getInt32Ty(), Buffer.Pointer, {Index});
+  if (!Buffer.Metadata) {
+    return Atomic(Addr);
+  }
+  auto ByteLength = DecodeRawBufferByteLength(Buffer.Metadata);
+  return CreateAtomicIf(ir.CreateICmpULT(Index, ir.CreateLShr(ByteLength, 2)), [&] { return Atomic(Addr); });
+}
+
+/**
+An atomic that must not run gives 0. This is a branch and no choice between two addresses as for loads and stores,
+because no address is known where an atomic does no harm.
+*/
+llvm::Value *
+Converter::CreateAtomicIf(llvm::Value *Condition, llvm::function_ref<llvm::Value *()> Atomic) {
+  auto Before = ir.GetInsertBlock();
+  auto Run = llvm::BasicBlock::Create(ir.getContext(), "atomic_run", Before->getParent());
+  auto Done = llvm::BasicBlock::Create(ir.getContext(), "atomic_done", Before->getParent());
+
+  ir.CreateCondBr(Condition, Run, Done);
+  ir.SetInsertPoint(Run);
+  auto Value = Atomic();
+  ir.CreateBr(Done);
+
+  ir.SetInsertPoint(Done);
+  auto Result = ir.CreatePHI(Value->getType(), 2);
+  Result->addIncoming(llvm::Constant::getNullValue(Value->getType()), Before);
+  Result->addIncoming(Value, Run);
+  return Result;
 }
 
 std::unique_ptr<llvm::IRBuilder<>::FastMathFlagGuard>

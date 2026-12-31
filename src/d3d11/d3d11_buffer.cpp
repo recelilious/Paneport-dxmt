@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: a shader resource view can have elements of three numbers.
 /*
  * Copyright 2026 Feifan He for CodeWeavers
  *
@@ -199,6 +200,10 @@ public:
       size = finalDesc.Buffer.NumElements * format.BytesPerTexel;
       viewElementOffset = finalDesc.Buffer.FirstElement;
       viewElementWidth = finalDesc.Buffer.NumElements;
+      if (format.BytesPerTexel == 12) {
+        viewElementOffset *= 3;
+        viewElementWidth |= SM50_TYPED_BUFFER_THREE_NUMBERS;
+      }
     }
 
     if (!ppView) {

@@ -1,6 +1,6 @@
 // Changed for Paneport on 2026-12-23: calls that are not supported return to the game instead of ending the process.
 // Changed for Paneport on 2026-12-31: stream output of vertex shader code, also when the stream is rasterized, and the
-// queries of stream output. EnqueueSetEvent sets the event.
+// queries of stream output. EnqueueSetEvent sets the event. The formats of three 32-bit numbers are for buffers only.
 #include "com/com_guid.hpp"
 #include "d3d11_fence.hpp"
 #include "d3d11_input_layout.hpp"
@@ -563,6 +563,13 @@ public:
         Format == DXGI_FORMAT_R32G32B32A32_SINT)
       outFormatSupport |= D3D11_FORMAT_SUPPORT_SO_BUFFER;
 
+    // Only buffers have elements of three 32-bit numbers. A texture of such a format keeps just the first of them.
+    if (metal_format.BytesPerTexel == 12) {
+      outFormatSupport &= D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_IA_VERTEX_BUFFER |
+                          D3D11_FORMAT_SUPPORT_SO_BUFFER | D3D11_FORMAT_SUPPORT_SHADER_LOAD |
+                          D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
+    }
+
     if (pFormatSupport) {
       *pFormatSupport = outFormatSupport;
     }
@@ -638,6 +645,8 @@ public:
                                     metal_format))) {
         return E_INVALIDARG;
       }
+      if (metal_format.BytesPerTexel == 12) // three numbers, but the format of Metal has one
+        return S_OK;
       auto Capability = GetMTLPixelFormatCapability(metal_format.PixelFormat);
 
       if (any_bit_set(Capability & FormatCapability::TextureBufferRead)) {

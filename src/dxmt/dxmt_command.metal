@@ -19,7 +19,8 @@
  * Changed for Paneport on 2026-12-23: a clear of a 3D texture writes each slice once (upstream's fix).
  *
  * Changed for Paneport on 2026-12-31: an indirect patch draw without a whole patch is left out, and the groups of
- * an indirect draw are counted in 64 bits.
+ * an indirect draw are counted in 64 bits. The clears of textures only write them: Metal reads and writes one
+ * texture for a few formats alone, and the clears take every format of an unordered access view.
  */
 
 #include <metal_common>
@@ -31,7 +32,7 @@ using namespace metal;
 using namespace dxmt;
 
 [[kernel]] void clear_texture_1d_uint(
-    texture1d<uint, access::read_write> tex [[texture(0)]],
+    texture1d<uint, access::write> tex [[texture(0)]],
     constant uint4& value [[buffer(1)]],
     ushort pos [[thread_position_in_grid]]
 ) {
@@ -42,7 +43,7 @@ using namespace dxmt;
 }
 
 [[kernel]] void clear_texture_1d_array_uint(
-    texture1d_array<uint, access::read_write> tex [[texture(0)]],
+    texture1d_array<uint, access::write> tex [[texture(0)]],
     constant uint4& value [[buffer(1)]],
     ushort2 pos [[thread_position_in_grid]]
 ) {
@@ -54,7 +55,7 @@ using namespace dxmt;
 }
 
 [[kernel]] void clear_texture_2d_uint(
-    texture2d<uint, access::read_write> tex [[texture(0)]],
+    texture2d<uint, access::write> tex [[texture(0)]],
     constant uint4& value [[buffer(1)]],
     ushort2 pos [[thread_position_in_grid]]
 ) {
@@ -66,7 +67,7 @@ using namespace dxmt;
 }
 
 [[kernel]] void clear_texture_2d_array_uint(
-    texture2d_array<uint, access::read_write> tex [[texture(0)]],
+    texture2d_array<uint, access::write> tex [[texture(0)]],
     constant uint4& value [[buffer(1)]],
     ushort3 pos [[thread_position_in_grid]]
 ) {
@@ -79,7 +80,7 @@ using namespace dxmt;
 }
 
 [[kernel]] void clear_texture_3d_uint(
-    texture3d<uint, access::read_write> tex [[texture(0)]],
+    texture3d<uint, access::write> tex [[texture(0)]],
     constant uint4& value [[buffer(1)]],
     ushort3 pos [[thread_position_in_grid]]
 ) {
@@ -98,7 +99,7 @@ struct DXMTClearTextureBufferUInt {
 };
 
 [[kernel]] void clear_texture_buffer_uint(
-    texture_buffer<uint, access::read_write> tex [[texture(0)]],
+    texture_buffer<uint, access::write> tex [[texture(0)]],
     constant DXMTClearTextureBufferUInt& args [[buffer(1)]],
     uint pos [[thread_position_in_grid]]
 ) {
@@ -121,7 +122,7 @@ struct DXMTClearTextureBufferUInt {
 }
 
 [[kernel]] void clear_texture_1d_float(
-    texture1d<float, access::read_write> tex [[texture(0)]],
+    texture1d<float, access::write> tex [[texture(0)]],
     constant float4& value [[buffer(1)]],
     ushort pos [[thread_position_in_grid]]
 ) {
@@ -132,7 +133,7 @@ struct DXMTClearTextureBufferUInt {
 }
 
 [[kernel]] void clear_texture_1d_array_float(
-    texture1d_array<float, access::read_write> tex [[texture(0)]],
+    texture1d_array<float, access::write> tex [[texture(0)]],
     constant float4& value [[buffer(1)]],
     ushort2 pos [[thread_position_in_grid]]
 ) {
@@ -144,7 +145,7 @@ struct DXMTClearTextureBufferUInt {
 }
 
 [[kernel]] void clear_texture_2d_float(
-    texture2d<float, access::read_write> tex [[texture(0)]],
+    texture2d<float, access::write> tex [[texture(0)]],
     constant float4& value [[buffer(1)]],
     ushort2 pos [[thread_position_in_grid]]
 ) {
@@ -156,7 +157,7 @@ struct DXMTClearTextureBufferUInt {
 }
 
 [[kernel]] void clear_texture_2d_array_float(
-    texture2d_array<float, access::read_write> tex [[texture(0)]],
+    texture2d_array<float, access::write> tex [[texture(0)]],
     constant float4& value [[buffer(1)]],
     ushort3 pos [[thread_position_in_grid]]
 ) {
@@ -169,7 +170,7 @@ struct DXMTClearTextureBufferUInt {
 }
 
 [[kernel]] void clear_texture_3d_float(
-    texture3d<float, access::read_write> tex [[texture(0)]],
+    texture3d<float, access::write> tex [[texture(0)]],
     constant float4& value [[buffer(1)]],
     ushort3 pos [[thread_position_in_grid]]
 ) {
@@ -188,7 +189,7 @@ struct DXMTClearTextureBufferFloat {
 };
 
 [[kernel]] void clear_texture_buffer_float(
-    texture_buffer<float, access::read_write> tex [[texture(0)]],
+    texture_buffer<float, access::write> tex [[texture(0)]],
     constant DXMTClearTextureBufferFloat& args [[buffer(1)]],
     uint pos [[thread_position_in_grid]]
 ) {

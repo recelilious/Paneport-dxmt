@@ -1,6 +1,6 @@
 // Changed for Paneport on 2026-12-31: stream output goes to the buffer of its output slot, behind what the draws and
 // instances before wrote, and not past the number of vertices that the draw may write. A register that the shader does
-// not have is not read.
+// not have is not read. A vertex past the end of its buffer is not read either.
 #include "dxbc_io_helper.hpp"
 #include "../airconv_error.hpp"
 #include "../dxbc_converter.hpp"
@@ -213,12 +213,15 @@ IOHelper::InitializeInterpolatedInput(
   return StoreAtVec4ArrayMasked(io.input.ptr_float4, air.getInt(to_reg), interpolated_val, mask);
 }
 
-llvm::Error
-IOHelper::PullVertexInput(
-    uint32_t vbuf_table_arg_index, uint32_t to_reg_unused, uint32_t mask, SM50_IA_INPUT_ELEMENT element_info,
-    uint32_t slot_mask
+const vertex_buffer_reader &
+IOHelper::GetVertexBufferReader(
+    uint32_t vbuf_table_arg_index, const SM50_IA_INPUT_ELEMENT &element_info, uint32_t slot_mask
 ) {
   auto &builder = ir;
+  uint32_t step = element_info.step_function ? element_info.step_rate : ~0u;
+  auto &reader = io.vertex_buffer_readers[{element_info.slot, step}];
+  if (reader.base_addr)
+    return reader;
   llvm::Value *index;             // uint
   if (element_info.step_function) // per_instance
   {
@@ -247,12 +250,29 @@ IOHelper::PullVertexInput(
       types._dxmt_vertex_buffer_entry,
       builder.CreateConstGEP1_32(types._dxmt_vertex_buffer_entry, vertex_buffer_table, vertex_buffer_entry_index)
   );
-  auto base_addr = builder.CreateExtractValue(vertex_buffer_entry, {0});
+  reader.base_addr = builder.CreateExtractValue(vertex_buffer_entry, {0});
   auto stride = builder.CreateExtractValue(vertex_buffer_entry, {1});
-  auto byte_offset =
-      builder.CreateAdd(builder.CreateMul(stride, index), builder.getInt32(element_info.aligned_byte_offset));
+  auto length = builder.CreateExtractValue(vertex_buffer_entry, {2});
+  reader.byte_offset = builder.CreateMul(stride, index);
+  // The offset of a far vertex does not fit into 32 bits and would come out as that of a near one.
+  auto fits = builder.CreateIsNull(air.CreateIntBinOp(llvm::air::AIRBuilder::mul_hi, stride, index));
+  auto room = builder.CreateSub(length, air.CreateIntBinOp(llvm::air::AIRBuilder::min, reader.byte_offset, length));
+  reader.byte_room = builder.CreateSelect(fits, room, builder.getInt32(0));
+  return reader;
+}
+
+llvm::Error
+IOHelper::PullVertexInput(
+    uint32_t vbuf_table_arg_index, uint32_t to_reg_unused, uint32_t mask, SM50_IA_INPUT_ELEMENT element_info,
+    uint32_t slot_mask
+) {
+  auto &builder = ir;
+  auto &reader = GetVertexBufferReader(vbuf_table_arg_index, element_info, slot_mask);
   air::VertexPuller puller(air, *function->getParent());
-  auto vec4 = puller.PullVec4((air::MTLVertexFormat)element_info.format, base_addr, byte_offset);
+  auto vec4 = puller.PullVec4(
+      (air::MTLVertexFormat)element_info.format, reader.base_addr, reader.byte_offset, reader.byte_room,
+      element_info.aligned_byte_offset
+  );
   if (vec4->getType() == types._float4) {
     return StoreAtVec4ArrayMasked(io.input.ptr_float4, builder.getInt32(element_info.reg), vec4, mask);
   } else if (vec4->getType() == types._int4) {

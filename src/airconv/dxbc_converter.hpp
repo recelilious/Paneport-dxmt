@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: the elements of one vertex buffer share what they are read with.
 #pragma once
 
 #include <cstdint>
@@ -141,6 +142,13 @@ struct interpolant_descriptor {
   bool perspective;
 };
 
+// What all elements share that one vertex buffer steps at one rate.
+struct vertex_buffer_reader {
+  llvm::Value *base_addr = nullptr;
+  llvm::Value *byte_offset = nullptr; // where the vertex starts
+  llvm::Value *byte_room = nullptr;   // from there to the end of the buffer
+};
+
 struct io_binding_map {
   llvm::GlobalVariable *icb = nullptr;
   llvm::Value *icb_float = nullptr;
@@ -193,6 +201,7 @@ struct io_binding_map {
   llvm::Value *base_vertex_id = nullptr;
   llvm::Value *base_instance_id = nullptr;
   llvm::Value *vertex_buffer_table = nullptr;
+  std::map<std::pair<uint32_t, uint32_t>, vertex_buffer_reader> vertex_buffer_readers;
 
   // geometry shader ops
   llvm::Value *mesh = nullptr;

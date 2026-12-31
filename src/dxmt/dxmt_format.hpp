@@ -1,6 +1,8 @@
+// Changed for Paneport on 2026-12-31: the colors that a format stores as given bits.
 #pragma once
 
 #include "Metal.hpp"
+#include <array>
 #include <map>
 
 namespace dxmt {
@@ -64,6 +66,13 @@ int32_t MTLQueryDXGIFormat(WMT::Device device, uint32_t format, MTL_DXGI_FORMAT_
 uint32_t MTLGetTexelSize(WMTPixelFormat format);
 
 WMTPixelFormat MTLGetUnsignedIntegerFormat(WMTPixelFormat format);
+
+/**
+The color that a texture of this format stores as the low bits of the given values, one value for each channel. False
+for a format of whole numbers, and for one that no unordered access view has. Only a NaN and the second form of -1 in
+a signed normalized format may be stored as other bits with the same meaning.
+*/
+bool MTLGetColorFromBits(WMTPixelFormat format, const std::array<uint32_t, 4> &bits, std::array<float, 4> &color);
 
 bool IsUnorm8RenderTargetFormat(WMTPixelFormat format);
 
