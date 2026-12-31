@@ -4472,6 +4472,7 @@ public:
         enc.endPass();
       });
       allocated_encoder_argbuf_size_ = nullptr;
+      stream_output_only_pass_ = false;
       break;
     }
     case CommandBufferState::ComputeEncoderActive:
@@ -4634,7 +4635,6 @@ public:
       uint32_t render_target_width = state_.OutputMerger.RenderTargetWidth;
       uint32_t render_target_height = state_.OutputMerger.RenderTargetHeight;
       bool uav_only = false;
-      stream_output_only_pass_ = false;
       uint32_t sample_count = state_.OutputMerger.SampleCount;
       if (state_.OutputMerger.DSV) {
         dsv_info.Texture = state_.OutputMerger.DSV->texture();
@@ -4648,6 +4648,7 @@ public:
       if (stream_output_only_pass_) {
         if (!com_cast<IMTLD3D11StreamOutputLayout>(state_.ShaderStages[PipelineStage::Geometry].Shader.ptr())) {
           DEBUG("No rendering attachment or uav is bounded");
+          stream_output_only_pass_ = false;
           return false;
         }
         // Nothing is rasterized in this pass, but Metal wants a size of it.
