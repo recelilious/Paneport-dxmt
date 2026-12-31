@@ -1,4 +1,5 @@
-// Changed for Paneport on 2026-12-31: the writer of stream output takes the numbers of vertex and instance itself.
+// Changed for Paneport on 2026-12-31: the writer of stream output takes the numbers of vertex and instance itself, and
+// the elements of one vertex buffer share what they are read with.
 #pragma once
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/Support/Error.h"
@@ -15,6 +16,7 @@
 namespace dxmt::dxbc {
 
 struct io_binding_map;
+struct vertex_buffer_reader;
 
 class IOHelper {
 public:
@@ -86,6 +88,9 @@ public:
   );
 
 private:
+  const vertex_buffer_reader &GetVertexBufferReader(
+      uint32_t VertexBufferTableArgumentIndex, const SM50_IA_INPUT_ELEMENT &ElementInfo, uint32_t SlotMask
+  );
   llvm::Value *LoadFromArrayAt(llvm::Value *Array, llvm::Value *Index);
   llvm::Value *LoadFromVec4ArrayMasked(llvm::Value *Array, llvm::Value *Index, uint32_t Mask);
   llvm::Error StoreAtVec4ArrayMasked(llvm::Value *Array, llvm::Value *Index, llvm::Value *MaybeVec4, uint32_t Mask);

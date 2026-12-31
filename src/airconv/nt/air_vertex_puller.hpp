@@ -14,6 +14,8 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Changed for Paneport on 2026-12-31: an element that is not in its buffer gives the defaults of its format.
  */
 
 #pragma once
@@ -88,7 +90,15 @@ class VertexPuller {
 public:
   VertexPuller(llvm::air::AIRBuilder &air, llvm::Module &module) : air(air), ir(air.builder), module(module) {}
 
-  llvm::Value *PullVec4(MTLVertexFormat Format, llvm::Value *BaseAddress, llvm::Value *ByteOffset);
+  /**
+  \param ByteOffset where the vertex starts in the buffer
+  \param ByteRoom how many bytes the buffer has from there on, 0 if there is no buffer
+  \param ElementOffset where the element starts in the vertex
+  */
+  llvm::Value *PullVec4(
+      MTLVertexFormat Format, llvm::Value *BaseAddress, llvm::Value *ByteOffset, llvm::Value *ByteRoom,
+      uint32_t ElementOffset
+  );
 
 private:
   llvm::Value *PullVec4Checked(MTLVertexFormat Format, llvm::Value *BaseAddress, llvm::Value *ByteOffset);

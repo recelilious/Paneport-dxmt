@@ -14,6 +14,8 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Changed for Paneport on 2026-12-31: an element that is not in its buffer gives the defaults of its format.
  */
 
 #include "air_vertex_puller.hpp"
@@ -23,28 +25,108 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/Support/Alignment.h"
+#include <algorithm>
 
 namespace dxmt::air {
 
+struct VertexFormatSize {
+  uint32_t bytes;
+  uint32_t components;
+};
+
+static VertexFormatSize
+GetVertexFormatSize(MTLVertexFormat format) {
+  switch (format) {
+  case MTLVertexFormat::UChar:
+  case MTLVertexFormat::Char:
+  case MTLVertexFormat::UCharNormalized:
+  case MTLVertexFormat::CharNormalized:
+    return {1, 1};
+  case MTLVertexFormat::UChar2:
+  case MTLVertexFormat::Char2:
+  case MTLVertexFormat::UChar2Normalized:
+  case MTLVertexFormat::Char2Normalized:
+    return {2, 2};
+  case MTLVertexFormat::UChar4:
+  case MTLVertexFormat::Char4:
+  case MTLVertexFormat::UChar4Normalized:
+  case MTLVertexFormat::UChar4Normalized_BGRA:
+  case MTLVertexFormat::Char4Normalized:
+  case MTLVertexFormat::Int1010102Normalized:
+  case MTLVertexFormat::UInt1010102Normalized:
+    return {4, 4};
+  case MTLVertexFormat::UShort:
+  case MTLVertexFormat::Short:
+  case MTLVertexFormat::UShortNormalized:
+  case MTLVertexFormat::ShortNormalized:
+  case MTLVertexFormat::Half:
+    return {2, 1};
+  case MTLVertexFormat::UShort2:
+  case MTLVertexFormat::Short2:
+  case MTLVertexFormat::UShort2Normalized:
+  case MTLVertexFormat::Short2Normalized:
+  case MTLVertexFormat::Half2:
+    return {4, 2};
+  case MTLVertexFormat::UShort4:
+  case MTLVertexFormat::Short4:
+  case MTLVertexFormat::UShort4Normalized:
+  case MTLVertexFormat::Short4Normalized:
+  case MTLVertexFormat::Half4:
+    return {8, 4};
+  case MTLVertexFormat::Float:
+  case MTLVertexFormat::Int:
+  case MTLVertexFormat::UInt:
+    return {4, 1};
+  case MTLVertexFormat::Float2:
+  case MTLVertexFormat::Int2:
+  case MTLVertexFormat::UInt2:
+    return {8, 2};
+  case MTLVertexFormat::Float3:
+  case MTLVertexFormat::Int3:
+  case MTLVertexFormat::UInt3:
+    return {12, 3};
+  case MTLVertexFormat::Float4:
+  case MTLVertexFormat::Int4:
+  case MTLVertexFormat::UInt4:
+    return {16, 4};
+  case MTLVertexFormat::FloatRG11B10:
+  case MTLVertexFormat::FloatRGB9E5:
+    return {4, 3};
+  case MTLVertexFormat::Invalid:
+    break;
+  }
+  return {0, 0};
+}
+
 llvm::Value *
-VertexPuller::PullVec4(MTLVertexFormat format, llvm::Value *BaseAddress, llvm::Value *ByteOffset) {
+VertexPuller::PullVec4(
+    MTLVertexFormat format, llvm::Value *BaseAddress, llvm::Value *ByteOffset, llvm::Value *ByteRoom,
+    uint32_t ElementOffset
+) {
   using namespace llvm;
+
+  auto size = GetVertexFormatSize(format);
+  auto element_end = (uint32_t)std::min<uint64_t>((uint64_t)ElementOffset + size.bytes, UINT32_MAX);
 
   auto current = ir.GetInsertBlock();
 
   auto pull_vertex = BasicBlock::Create(ir.getContext(), "vertex_pull_start", current->getParent());
   auto continuation = BasicBlock::Create(ir.getContext(), "vertex_pull_done", current->getParent());
 
-  ir.CreateCondBr(ir.CreateIsNull(BaseAddress), continuation, pull_vertex);
+  ir.CreateCondBr(ir.CreateICmpUGE(ByteRoom, ir.getInt32(element_end)), pull_vertex, continuation);
   ir.SetInsertPoint(pull_vertex);
 
-  auto value = PullVec4Checked(format, BaseAddress, ByteOffset);
+  auto value = PullVec4Checked(format, BaseAddress, ir.CreateAdd(ByteOffset, ir.getInt32(ElementOffset)));
 
   ir.CreateBr(continuation);
   ir.SetInsertPoint(continuation);
 
+  // 0 for what is not there, but 1 for a fourth component that the format does not have
+  auto component_type = value->getType()->getScalarType();
+  auto zero = Constant::getNullValue(component_type);
+  Constant *one = component_type->isFloatTy() ? (Constant *)air.getFloat(1.0f) : (Constant *)air.getInt(1);
   auto phi = ir.CreatePHI(value->getType(), 2);
-  phi->addIncoming(ConstantAggregateZero::get(value->getType()), current);
+  phi->addIncoming(ConstantVector::get({zero, zero, zero, size.components < 4 ? one : zero}), current);
   phi->addIncoming(value, pull_vertex);
 
   return phi;
