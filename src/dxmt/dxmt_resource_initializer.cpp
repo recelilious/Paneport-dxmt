@@ -14,6 +14,8 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Changed for Paneport on 2026-12-31: the first data of a texture of one row is read without its pitch.
  */
 
 #include "Metal.hpp"
@@ -262,12 +264,13 @@ ResourceInitializer::initWithData(
     break;
   }
 
-  bool is_1d_tex = (texture->textureType() == WMTTextureType1D) || (texture->textureType() == WMTTextureType1DArray);
+  // The pitch says where the next row is, and means nothing for one row alone, which is all that a 1D texture has
+  bool is_one_row = align(height_sub, block_size) == block_size;
   bool is_3d_tex = texture->textureType() == WMTTextureType3D;
   size_t texel_size = MTLGetTexelSize(texture->pixelFormat());
   size_t bytes_per_row_needed = texel_size * align(width_sub, block_size) / block_size;
-  size_t bytes_per_row_increment = is_1d_tex ? bytes_per_row_needed : row_pitch;
-  size_t bytes_per_row_valid = is_1d_tex ? bytes_per_row_needed : std::min(row_pitch, bytes_per_row_needed);
+  size_t bytes_per_row_increment = is_one_row ? bytes_per_row_needed : row_pitch;
+  size_t bytes_per_row_valid = is_one_row ? bytes_per_row_needed : std::min(row_pitch, bytes_per_row_needed);
   size_t bytes_per_image_needed = bytes_per_row_needed * align(height_sub, block_size) / block_size;
   size_t bytes_per_image_increment = is_3d_tex ? depth_pitch : bytes_per_image_needed;
   size_t bytes_per_image_valid = is_3d_tex ? std::min(depth_pitch, bytes_per_image_needed) : bytes_per_image_needed;

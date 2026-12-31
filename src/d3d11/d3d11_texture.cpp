@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: the first data of a 1D texture is read without its pitch.
 #include "d3d11_texture.hpp"
 #include "d3d11_resource.hpp"
 
@@ -64,7 +65,7 @@ void InitializeTextureData(MTLD3D11Device *pDevice, WMT::Texture target,
       GetLinearTextureLayout(pDevice, Desc, level, bytes_per_row, _, __, false);
       target.replaceRegion(
           {0, 0, 0}, {width, 1, 1}, level, slice, subresources[idx].pSysMem,
-          std::max(subresources[idx].SysMemPitch, bytes_per_row), 0);
+          bytes_per_row, 0); // SysMemPitch means nothing for a 1D texture
     }
     width = std::max(1u, width >> 1);
   }
