@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-03: names iOS as the platform of the generated shaders there.
-// Changed for Paneport on 2026-12-31: finds the geometry shaders that only pass their triangle on.
+// Changed for Paneport on 2026-12-31: finds the geometry shaders that only pass their triangle on, and rasterizes
+// the stream of a vertex shader with stream output when it is wanted.
 #include "dxbc_converter.hpp"
 #include "DXBCParser/BlobContainer.h"
 #include "DXBCParser/ShaderBinary.h"
@@ -584,8 +585,7 @@ llvm::Error convert_dxbc_vertex_shader(
   SM50_SHADER_GS_PASS_THROUGH_DATA *gs_passthrough = nullptr;
   bool rasterization_disabled =
       (args_get_data<SM50_SHADER_GS_PASS_THROUGH, SM50_SHADER_GS_PASS_THROUGH_DATA>(pArgs, &gs_passthrough) &&
-       gs_passthrough->RasterizationDisabled) ||
-      (vertex_so != nullptr);
+       gs_passthrough->RasterizationDisabled);
   SM50_SHADER_METAL_VERSION metal_version = SM50_SHADER_METAL_310;
   SM50_SHADER_FLAG shader_flags = {};
   SM50_SHADER_COMMON_DATA *sm50_common = nullptr;
@@ -748,7 +748,7 @@ llvm::Error convert_dxbc_vertex_shader(
   }
   auto value = epilogue_result.get();
 
-  if (pShaderInternal->clip_distance_scalars.size()) {
+  if (value != nullptr && pShaderInternal->clip_distance_scalars.size()) {
     auto clip_distance_ty = llvm::ArrayType::get(
       types._float, pShaderInternal->clip_distance_scalars.size()
     );

@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: a vertex shader with stream output can have its stream rasterized.
 #include "Metal.hpp"
 #include "d3d11_private.h"
 #include "d3d11_pipeline.hpp"
@@ -28,7 +29,7 @@ public:
     if (pDesc->SOLayout) {
       VertexShader =
           pDesc->VertexShader->get_shader(ShaderVariantVertexStreamOutput{
-              pDesc->InputLayout, (uint64_t)pDesc->SOLayout});
+              pDesc->InputLayout, (uint64_t)pDesc->SOLayout, !pDesc->RasterizationEnabled});
     } else {
       VertexShader = pDesc->VertexShader->get_shader(ShaderVariantVertex{
           pDesc->InputLayout, pDesc->GSPassthrough, !pDesc->RasterizationEnabled});

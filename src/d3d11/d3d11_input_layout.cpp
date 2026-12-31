@@ -2,7 +2,9 @@
 // length and outputs that share a register.
 #include "d3d11_input_layout.hpp"
 #include "d3d11_device_child.hpp"
+#include "DXBCParser/BlobContainer.h"
 #include "DXBCParser/DXBCUtils.h"
+#include "DXBCParser/d3d12tokenizedprogramformat.hpp"
 #include "d3d11_shader.hpp"
 #include "d3d11_state_object.hpp"
 #include "dxmt_format.hpp"
@@ -176,6 +178,21 @@ private:
 
   NullGeometryShader null_gs;
 };
+
+bool
+IsGeometryShaderBytecode(const void *pShaderBytecode) {
+  using namespace microsoft;
+  CDXBCParser parser;
+  if (FAILED(parser.ReadDXBCAssumingValidSize(pShaderBytecode)))
+    return false;
+  auto index = parser.FindNextMatchingBlob(DXBC_GenericShaderEx);
+  if (index == DXBC_BLOB_NOT_FOUND)
+    index = parser.FindNextMatchingBlob(DXBC_GenericShader);
+  if (index == DXBC_BLOB_NOT_FOUND)
+    return false;
+  auto version = *(const UINT32 *)parser.GetBlob(index);
+  return DECODE_D3D10_SB_TOKENIZED_PROGRAM_TYPE(version) == D3D10_SB_GEOMETRY_SHADER;
+}
 
 HRESULT ExtractMTLStreamOutputElements(
     MTLD3D11Device *pDevice, const void *pShaderBytecode, UINT NumEntries,

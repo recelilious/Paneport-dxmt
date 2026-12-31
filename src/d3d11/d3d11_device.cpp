@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-23: calls that are not supported return to the game instead of ending the process.
+// Changed for Paneport on 2026-12-31: stream output of vertex shader code, also when the stream is rasterized.
 #include "com/com_guid.hpp"
 #include "d3d11_fence.hpp"
 #include "d3d11_input_layout.hpp"
@@ -272,21 +273,29 @@ public:
     if (pClassLinkage != nullptr)
       WARN("Class linkage not supported");
 
-    if (NumEntries > 0 && RasterizedStream == D3D11_SO_NO_RASTERIZED_STREAM &&
-        ((char *)pShaderBytecode)[0] == 'D' &&
-        ((char *)pShaderBytecode)[1] == 'X' &&
-        ((char *)pShaderBytecode)[2] == 'B' &&
-        ((char *)pShaderBytecode)[3] == 'C') {
-      // FIXME: ensure the input shader is a vertex shader
+    if (!pShaderBytecode)
+      return E_INVALIDARG;
+    /* The code of the shader before the geometry shader stands for no geometry shader: that shader writes the
+       output itself. A real geometry shader that rasterizes nothing takes that way too, as before: it works for one
+       that only passes its points on. */
+    bool real_geometry_shader = IsGeometryShaderBytecode(pShaderBytecode);
+    if (!real_geometry_shader || (NumEntries > 0 && RasterizedStream == D3D11_SO_NO_RASTERIZED_STREAM)) {
       WARN("Emulate stream output");
 
       Com<IMTLD3D11StreamOutputLayout> so_layout;
       HRESULT hr = pipeline_cache_->AddStreamOutputLayout(
           pShaderBytecode, NumEntries, pSODeclaration, NumStrides,
           pBufferStrides, RasterizedStream, &so_layout);
-      if (SUCCEEDED(hr))
+      if (SUCCEEDED(hr)) {
+        if (!ppGeometryShader)
+          return S_FALSE;
         return so_layout->QueryInterface(IID_PPV_ARGS(ppGeometryShader));
+      }
+      if (!real_geometry_shader)
+        return hr;
     }
+    if (!ppGeometryShader)
+      return S_FALSE;
     ERR("CreateGeometryShaderWithStreamOutput: not supported, expect problem");
     return pipeline_cache_->AddGeometryShader(pShaderBytecode, BytecodeLength,
                                               ppGeometryShader);

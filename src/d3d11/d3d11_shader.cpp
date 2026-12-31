@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: a vertex shader with stream output can have its stream rasterized.
 #include "d3d11_shader.hpp"
 #include "Metal.hpp"
 #include "airconv_public.h"
@@ -317,6 +318,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   Sha1HashState h;
   h.update(getGlobalShaderFlag());
   h.update(((IMTLD3D11StreamOutputLayout *)variant.stream_output_layout_handle)->Digest());
+  h.update(variant.rasterization_disabled);
   if (variant.input_layout_handle)
     h.update(variant.input_layout_handle->sha1());
   auto variant_digest = h.final();
@@ -324,8 +326,13 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   auto proc = [=](const char *func_name, SM50_SHADER_COMMON_DATA *common) -> sm50_bitcode_t  {
     SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA data_so;
     SM50_SHADER_IA_INPUT_LAYOUT_DATA data_vertex_pulling;
+    SM50_SHADER_GS_PASS_THROUGH_DATA data_gs_passthrough;
+    data_gs_passthrough.type = SM50_SHADER_GS_PASS_THROUGH;
+    data_gs_passthrough.next = common;
+    data_gs_passthrough.DataEncoded = ~0u;
+    data_gs_passthrough.RasterizationDisabled = variant.rasterization_disabled;
     data_so.type = SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT;
-    data_so.next = common;
+    data_so.next = &data_gs_passthrough;
     data_so.num_output_slots = 0;
     data_so.num_elements =
         ((IMTLD3D11StreamOutputLayout *)variant.stream_output_layout_handle)
@@ -334,7 +341,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
                 data_so.strides);
 
     if (variant.input_layout_handle) {
-      data_so.next = &data_vertex_pulling;
+      data_gs_passthrough.next = &data_vertex_pulling;
       data_vertex_pulling.type = SM50_SHADER_IA_INPUT_LAYOUT;
       data_vertex_pulling.next = common;
       data_vertex_pulling.slot_mask =

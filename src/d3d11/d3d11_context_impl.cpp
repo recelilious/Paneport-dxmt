@@ -26,7 +26,8 @@
  * Changed for Paneport on 2026-12-24: the draws and dispatches of a pipeline that Metal refused are left out.
  *
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
- * counted in 64 bits. Stream output goes on behind the last draw and stops at the end of the buffers.
+ * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
+ * target.
  */
 
 #include "Metal.hpp"
@@ -2965,6 +2966,9 @@ public:
 
         // No check on SO as SO^UAV = 1
 
+        // the size of such a pass is that of nothing, so a draw that writes a UAV needs another
+        should_invalidate_pass |= stream_output_only_pass_;
+
         if (NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL)
           should_invalidate_pass |= OMResolveRTVHazard(pUAV);
       }
@@ -4617,6 +4621,7 @@ public:
       uint32_t render_target_width = state_.OutputMerger.RenderTargetWidth;
       uint32_t render_target_height = state_.OutputMerger.RenderTargetHeight;
       bool uav_only = false;
+      stream_output_only_pass_ = false;
       uint32_t sample_count = state_.OutputMerger.SampleCount;
       if (state_.OutputMerger.DSV) {
         dsv_info.Texture = state_.OutputMerger.DSV->texture();
@@ -4624,10 +4629,18 @@ public:
         dsv_info.PixelFormat = state_.OutputMerger.DSV->pixelFormat();
         dsv_info.ReadOnlyFlags =  state_.OutputMerger.DSV->readonlyFlags();
       } else if (effective_render_target == 0) {
-        if (!state_.OutputMerger.UAVs.any_bound()) {
+        uav_only = true;
+        stream_output_only_pass_ = !state_.OutputMerger.UAVs.any_bound();
+      }
+      if (stream_output_only_pass_) {
+        if (!com_cast<IMTLD3D11StreamOutputLayout>(state_.ShaderStages[PipelineStage::Geometry].Shader.ptr())) {
           DEBUG("No rendering attachment or uav is bounded");
           return false;
         }
+        // Nothing is rasterized in this pass, but Metal wants a size of it.
+        render_target_width = 1;
+        render_target_height = 1;
+      } else if (uav_only) {
         D3D11_ASSERT(state_.Rasterizer.NumViewports);
         IMTLD3D11RasterizerState *state =
             state_.Rasterizer.RasterizerState ? state_.Rasterizer.RasterizerState : default_rasterizer_state;
@@ -4639,7 +4652,6 @@ public:
           ERR("uav only rendering is enabled but viewport is empty");
           return false;
         }
-        uav_only = true;
       }
 
       auto allocated_encoder_argbuf_size = std::make_unique<uint64_t>(0);
@@ -4793,7 +4805,8 @@ public:
             ->IsEnabled();
     // FIXME: corner case: DSV is not bound or missing planar
     Desc.RasterizationEnabled =
-        (PS || ds_enabled) && (!Desc.SOLayout || Desc.SOLayout->RasterizedStream() != D3D11_SO_NO_RASTERIZED_STREAM);
+        (PS || ds_enabled) && !stream_output_only_pass_ &&
+        (!Desc.SOLayout || Desc.SOLayout->RasterizedStream() != D3D11_SO_NO_RASTERIZED_STREAM);
     if (!Desc.RasterizationEnabled)
       Desc.PixelShader = nullptr; // Even rasterization is disabled, Metal still checks if VS-PS signatures match.
     Desc.SampleMask = state_.OutputMerger.SampleMask;
@@ -5036,7 +5049,9 @@ public:
         state_.Rasterizer.RasterizerState ? state_.Rasterizer.RasterizerState : default_rasterizer_state;
     bool allow_scissor = current_rs->IsScissorEnabled();
     if (dirty_state.any(DirtyState::Viewport)) {
-      auto viewports = AllocateCommandData<WMTViewport>(state_.Rasterizer.NumViewports);
+      // Metal takes no empty list. Without a viewport nothing is rasterized, but stream output is written.
+      auto viewports = AllocateCommandData<WMTViewport>(std::max(1u, state_.Rasterizer.NumViewports));
+      viewports[0] = {};
       for (unsigned i = 0; i < state_.Rasterizer.NumViewports; i++) {
         auto &d3dViewport = state_.Rasterizer.viewports[i];
         viewports[i] = {d3dViewport.TopLeftX, d3dViewport.TopLeftY, d3dViewport.Width,
@@ -5056,7 +5071,12 @@ public:
       auto render_target_height = state_.OutputMerger.RenderTargetHeight == 0
                                       ? (UINT)state_.Rasterizer.viewports[0].Height
                                       : state_.OutputMerger.RenderTargetHeight;
-      auto scissors = AllocateCommandData<WMTScissorRect>(state_.Rasterizer.NumViewports);
+      if (stream_output_only_pass_) {
+        render_target_width = 1;
+        render_target_height = 1;
+      }
+      auto scissors = AllocateCommandData<WMTScissorRect>(std::max(1u, state_.Rasterizer.NumViewports));
+      scissors[0] = {0, 0, 0, 0};
       for (unsigned i = 0; i < state_.Rasterizer.NumViewports; i++) {
         if (allow_scissor) {
           if (i < state_.Rasterizer.NumScissorRects) {
@@ -5283,6 +5303,7 @@ protected:
   MTLD3D11Device *device;
   CommandBufferState cmdbuf_state = CommandBufferState::Idle;
   CommandBufferState previous_render_pipeline_state = CommandBufferState::Idle;
+  bool stream_output_only_pass_ = false; // the current pass has no attachment and no UAV
   ContextInternalState &ctx_state;
   ContextInternalState::device_mutex_t &mutex;
 

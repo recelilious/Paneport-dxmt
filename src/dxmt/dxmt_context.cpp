@@ -1552,6 +1552,7 @@ ArgumentEncodingContext::isEncoderSignatureMatched(RenderEncoderData *r0, Render
         return false;
     }
   }
+  bool attached = r0->dsv_planar_flags;
   for (unsigned i = 0; i < r0->render_target_count; i++) {
     auto &a0 = r0->colors[i];
     auto &a1 = r1->colors[i];
@@ -1561,11 +1562,17 @@ ArgumentEncodingContext::isEncoderSignatureMatched(RenderEncoderData *r0, Render
       return false;
     if (!a0.attachment)
       continue;
+    attached = true;
     if (a0.store_action != WMTStoreActionStore)
       return false;
     if (a1.load_action != WMTLoadActionLoad)
       return false;
   }
+  // passes without an attachment have nothing else that tells them apart
+  if (!attached &&
+      (r0->render_target_width != r1->render_target_width || r0->render_target_height != r1->render_target_height ||
+       r0->default_raster_sample_count != r1->default_raster_sample_count))
+    return false;
   return true;
 }
 

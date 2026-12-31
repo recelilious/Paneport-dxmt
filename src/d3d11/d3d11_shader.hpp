@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: a vertex shader with stream output can have its stream rasterized.
 #pragma once
 
 #include "airconv_public.h"
@@ -173,9 +174,11 @@ struct ShaderVariantVertexStreamOutput {
   using this_type = ShaderVariantVertexStreamOutput;
   ManagedInputLayout input_layout_handle;
   uint64_t stream_output_layout_handle;
+  bool rasterization_disabled;
   bool operator==(const this_type &rhs) const {
     return input_layout_handle == rhs.input_layout_handle &&
-           stream_output_layout_handle == rhs.stream_output_layout_handle;
+           stream_output_layout_handle == rhs.stream_output_layout_handle &&
+           rasterization_disabled == rhs.rasterization_disabled;
   }
 };
 

@@ -59,6 +59,11 @@ HRESULT ExtractMTLInputLayoutElements(
     MTL_SHADER_INPUT_LAYOUT_ELEMENT_DESC *pInputLayoutElementOut,
     uint32_t *pNumElementsOut);
 
+/**
+Whether the code is that of a real geometry shader. Stream output may also be made of the code of the shader before it.
+*/
+bool IsGeometryShaderBytecode(const void *pShaderBytecode);
+
 HRESULT ExtractMTLStreamOutputElements(
     MTLD3D11Device *pDevice, const void *pShaderBytecode, UINT NumEntries,
     const D3D11_SO_DECLARATION_ENTRY *pEntries,
