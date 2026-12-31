@@ -1,3 +1,5 @@
+// Changed for Paneport on 2026-12-31: releases render target views, checks for missing descriptions, and makes
+// predicates and stream output as Direct3D 10 does.
 #include "d3d10_device.hpp"
 #include "d3d10_input_layout.hpp"
 #include "d3d10_buffer.hpp"
@@ -897,7 +899,7 @@ MTLD3D10Device::CreateRenderTargetView(
   if (!pResource)
     return E_INVALIDARG;
 
-  ID3D11RenderTargetView *d3d11_view = nullptr;
+  Com<ID3D11RenderTargetView> d3d11_view;
   HRESULT hr = d3d11_device_->CreateRenderTargetView(
       /* compatible memory layout to MTLD3D10Texture1/2/3D */
       GetD3D11Interface<MTLD3D10Buffer>(pResource), reinterpret_cast<const D3D11_RENDER_TARGET_VIEW_DESC *>(pDesc),
@@ -1038,8 +1040,10 @@ MTLD3D10Device::CreateGeometryShaderWithStreamOutput(
   InitReturnPtr(ppGeometryShader);
 
   std::vector<D3D11_SO_DECLARATION_ENTRY> entries(NumEntries);
+  bool more_slots = false;
 
   for (unsigned i = 0; i < NumEntries; i++) {
+    more_slots |= pSODeclaration[i].OutputSlot != 0;
     entries[i].Stream = 0;
     entries[i].SemanticName = pSODeclaration[i].SemanticName;
     entries[i].SemanticIndex = pSODeclaration[i].SemanticIndex;
@@ -1050,9 +1054,11 @@ MTLD3D10Device::CreateGeometryShaderWithStreamOutput(
 
   Com<ID3D11GeometryShader> d3d11_shader = nullptr;
 
+  /* The one stride of Direct3D 10 is that of slot 0 when nothing else is written, and 0 otherwise. Direct3D 10 has no
+     way to ask for no rasterization. */
   HRESULT hr = d3d11_device_->CreateGeometryShaderWithStreamOutput(
-      pShaderBytecode, BytecodeLength, entries.data(), entries.size(), &OutputStreamStride, 1,
-      D3D11_SO_NO_RASTERIZED_STREAM, nullptr, ppGeometryShader ? &d3d11_shader : nullptr
+      pShaderBytecode, BytecodeLength, entries.data(), entries.size(), &OutputStreamStride,
+      OutputStreamStride || !more_slots ? 1 : 0, 0, nullptr, ppGeometryShader ? &d3d11_shader : nullptr
   );
 
   if (hr != S_OK)
@@ -1082,6 +1088,9 @@ MTLD3D10Device::CreatePixelShader(
 HRESULT STDMETHODCALLTYPE
 MTLD3D10Device::CreateBlendState(const D3D10_BLEND_DESC *pBlendStateDesc, ID3D10BlendState **ppBlendState) {
   InitReturnPtr(ppBlendState);
+
+  if (pBlendStateDesc == nullptr)
+    return E_INVALIDARG;
 
   D3D11_BLEND_DESC d3d11_desc;
 
@@ -1133,6 +1142,10 @@ MTLD3D10Device::CreateRasterizerState(
     const D3D10_RASTERIZER_DESC *pRasterizerDesc, ID3D10RasterizerState **ppRasterizerState
 ) {
   InitReturnPtr(ppRasterizerState);
+
+  // Direct3D 11 below reads it without looking
+  if (pRasterizerDesc == nullptr)
+    return E_INVALIDARG;
 
   Com<ID3D11RasterizerState> d3d11_state = nullptr;
   HRESULT hr = d3d11_device_->CreateRasterizerState(
@@ -1198,6 +1211,9 @@ MTLD3D10Device::CreateQuery(const D3D10_QUERY_DESC *pQueryDesc, ID3D10Query **pp
 HRESULT STDMETHODCALLTYPE
 MTLD3D10Device::CreatePredicate(const D3D10_QUERY_DESC *pPredicateDesc, ID3D10Predicate **ppPredicate) {
   InitReturnPtr(ppPredicate);
+
+  if (pPredicateDesc == nullptr)
+    return E_INVALIDARG;
 
   D3D11_QUERY_DESC d3d11_desc;
   d3d11_desc.Query = D3D11_QUERY(pPredicateDesc->Query);

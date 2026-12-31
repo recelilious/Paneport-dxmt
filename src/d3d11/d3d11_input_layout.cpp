@@ -1,10 +1,11 @@
 // Changed for Paneport on 2026-12-31: reads a stream output declaration as Direct3D does: several slots, gaps of any
-// length and outputs that share a register.
+// length and outputs that share a register. A layout answers as a geometry shader of Direct3D 10.
 #include "d3d11_input_layout.hpp"
 #include "d3d11_device_child.hpp"
 #include "DXBCParser/BlobContainer.h"
 #include "DXBCParser/DXBCUtils.h"
 #include "DXBCParser/d3d12tokenizedprogramformat.hpp"
+#include "../d3d10/d3d10_shader.hpp"
 #include "d3d11_shader.hpp"
 #include "d3d11_state_object.hpp"
 #include "dxmt_format.hpp"
@@ -101,7 +102,7 @@ public:
   MTLD3D11StreamOutputLayout(MTLD3D11Device *device,
                              const MTL_STREAM_OUTPUT_DESC &desc)
       : ManagedDeviceChild<IMTLD3D11StreamOutputLayout>(device), desc_(desc),
-        null_gs(this) {
+        d3d10_(this), null_gs(this) {
     Sha1HashState h;
     h.update(desc.Strides);
     h.update(desc.RasterizedStream);
@@ -125,6 +126,11 @@ public:
         riid == __uuidof(ID3D11GeometryShader) ||
         riid == __uuidof(IMTLD3D11StreamOutputLayout)) {
       *ppvObject = ref(this);
+      return S_OK;
+    }
+
+    if (riid == __uuidof(ID3D10DeviceChild) || riid == __uuidof(ID3D10GeometryShader)) {
+      *ppvObject = ref_and_cast<ID3D10GeometryShader>(&d3d10_);
       return S_OK;
     }
 
@@ -160,6 +166,7 @@ public:
 private:
   MTL_STREAM_OUTPUT_DESC desc_;
   Sha1Digest sha1_;
+  MTLD3D10GeometryShader d3d10_;
 
   class NullGeometryShader : public IMTLD3D11Shader {
     IUnknown *container;
