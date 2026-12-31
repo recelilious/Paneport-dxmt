@@ -58,7 +58,10 @@ template <typename Task> task_scheduler<Task>::task_scheduler() {
 
 template <typename Task> task_scheduler<Task>::~task_scheduler() {
   {
-    std::lock_guard<dxmt::mutex> lock(worker_mutex_);
+    std::unique_lock<dxmt::mutex> lock(worker_mutex_, std::defer_lock);
+    // At the end of the process the system has ended the workers, perhaps one that held the mutex.
+    if (!this_thread::isInModuleDetachment())
+      lock.lock();
     destroyed.store(true);
   }
   worker_cond_.notify_all();
