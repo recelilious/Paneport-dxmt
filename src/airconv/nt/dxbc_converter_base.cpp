@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-23: drops writes past the end of a typed buffer (upstream's fix).
+ * Changed for Paneport on 2026-12-31: atomics past the end of a view or on a counter that is not bound do nothing.
  */
 
 #include "dxbc_converter_base.hpp"
@@ -2434,8 +2435,10 @@ Converter::operator()(const InstAtomicBinOp &atomic) {
 
   if (Buf) {
     auto IntPtrOffset = LoadAtomicOpAddress(Buf.getValue(), atomic.dst_address);
-    auto Ptr = ir.CreateGEP(ir.getInt32Ty(), Buf->Pointer, {IntPtrOffset});
-    auto Value = air.CreateAtomicRMW(Op, Ptr, LoadOperand(atomic.src, kMaskComponentX));
+    auto Operand = LoadOperand(atomic.src, kMaskComponentX);
+    auto Value = CreateAtomicWithBoundCheck(Buf.getValue(), IntPtrOffset, [&](llvm::Value *Ptr) {
+      return air.CreateAtomicRMW(Op, Ptr, Operand);
+    });
     StoreOperand(atomic.dst_original, Value);
     return;
   }
@@ -2493,12 +2496,14 @@ Converter::operator()(const InstAtomicImmCmpExchange &atomic) {
 
   if (Buf) {
     auto IntPtrOffset = LoadAtomicOpAddress(Buf.getValue(), atomic.dst_address);
-    auto Ptr = ir.CreateGEP(ir.getInt32Ty(), Buf->Pointer, {IntPtrOffset});
-    auto Value = ir.CreateAtomicCmpXchg(
-        Ptr, LoadOperand(atomic.src0, kMaskComponentX), LoadOperand(atomic.src1, kMaskComponentX), {},
-        AtomicOrdering::Monotonic, AtomicOrdering::Monotonic
-    );
-    StoreOperand(atomic.dst, ir.CreateExtractValue(Value, 0));
+    auto Compare = LoadOperand(atomic.src0, kMaskComponentX);
+    auto Operand = LoadOperand(atomic.src1, kMaskComponentX);
+    auto Value = CreateAtomicWithBoundCheck(Buf.getValue(), IntPtrOffset, [&](llvm::Value *Ptr) {
+      return ir.CreateExtractValue(
+          ir.CreateAtomicCmpXchg(Ptr, Compare, Operand, {}, AtomicOrdering::Monotonic, AtomicOrdering::Monotonic), 0
+      );
+    });
+    StoreOperand(atomic.dst, Value);
     return;
   }
 
@@ -2507,10 +2512,12 @@ Converter::operator()(const InstAtomicImmCmpExchange &atomic) {
   if (Tex) {
     llvm::Value *Address = nullptr;
     llvm::Value *ArrayIndex = nullptr;
+    llvm::Value *OOB = nullptr;
 
     switch (Tex->Logical) {
     case Texture::texture_buffer:
       Address = LoadOperand(atomic.dst_address, kMaskComponentX);
+      OOB = ir.CreateICmpUGE(Address, DecodeTextureBufferElement(Tex->Metadata));
       Address = ir.CreateAdd(Address, DecodeTextureBufferOffset(Tex->Metadata));
       break;
     case Texture::texture1d:
@@ -2535,6 +2542,8 @@ Converter::operator()(const InstAtomicImmCmpExchange &atomic) {
     default:
       return;
     }
+    if (OOB)
+      Address = ir.CreateSelect(OOB, llvm::ConstantInt::getAllOnesValue(Address->getType()), Address);
     auto [Value, Flag_DISCARDED] = air.CreateAtomicCmpXchg(
         Tex->Texture, Tex->Handle, Address, LoadOperand(atomic.src0, kMaskAll), LoadOperand(atomic.src1, kMaskAll),
         ArrayIndex
@@ -2553,7 +2562,9 @@ Converter::operator()(const InstAtomicImmIncrement &atomic) {
   if (!Ctr)
     return;
 
-  auto Value = air.CreateAtomicRMW(AtomicRMWInst::Add, Ctr->Pointer, ir.getInt32(1));
+  auto Value = CreateAtomicIf(ir.CreateIsNotNull(Ctr->Pointer), [&] {
+    return air.CreateAtomicRMW(AtomicRMWInst::Add, Ctr->Pointer, ir.getInt32(1));
+  });
   StoreOperand(atomic.dst, Value);
 }
 void
@@ -2565,9 +2576,11 @@ Converter::operator()(const InstAtomicImmDecrement &atomic) {
   if (!Ctr)
     return;
 
-  auto Value = air.CreateAtomicRMW(AtomicRMWInst::Sub, Ctr->Pointer, ir.getInt32(1));
-  // imm_atomic_consume returns new value
-  StoreOperand(atomic.dst, ir.CreateSub(Value, ir.getInt32(1)));
+  auto Value = CreateAtomicIf(ir.CreateIsNotNull(Ctr->Pointer), [&] {
+    // imm_atomic_consume returns new value
+    return ir.CreateSub(air.CreateAtomicRMW(AtomicRMWInst::Sub, Ctr->Pointer, ir.getInt32(1)), ir.getInt32(1));
+  });
+  StoreOperand(atomic.dst, Value);
 }
 
 llvm::Optional<InterpolantHandle>
@@ -2931,6 +2944,40 @@ Converter::CreateGEPInt32WithBoundCheck(AtomicBufferResourceHandle &Buffer, llvm
   return ir.CreateSelect(
       ir.CreateICmpULT(Index, ir.CreateLShr(ByteLength, 2)), Addr, llvm::Constant::getNullValue(Addr->getType())
   );
+}
+
+llvm::Value *
+Converter::CreateAtomicWithBoundCheck(
+    AtomicBufferResourceHandle &Buffer, llvm::Value *Index, llvm::function_ref<llvm::Value *(llvm::Value *)> Atomic
+) {
+  auto Addr = ir.CreateGEP(ir.getInt32Ty(), Buffer.Pointer, {Index});
+  if (!Buffer.Metadata) {
+    return Atomic(Addr);
+  }
+  auto ByteLength = DecodeRawBufferByteLength(Buffer.Metadata);
+  return CreateAtomicIf(ir.CreateICmpULT(Index, ir.CreateLShr(ByteLength, 2)), [&] { return Atomic(Addr); });
+}
+
+/**
+An atomic that must not run gives 0. This is a branch and no choice between two addresses as for loads and stores,
+because no address is known where an atomic does no harm.
+*/
+llvm::Value *
+Converter::CreateAtomicIf(llvm::Value *Condition, llvm::function_ref<llvm::Value *()> Atomic) {
+  auto Before = ir.GetInsertBlock();
+  auto Run = llvm::BasicBlock::Create(ir.getContext(), "atomic_run", Before->getParent());
+  auto Done = llvm::BasicBlock::Create(ir.getContext(), "atomic_done", Before->getParent());
+
+  ir.CreateCondBr(Condition, Run, Done);
+  ir.SetInsertPoint(Run);
+  auto Value = Atomic();
+  ir.CreateBr(Done);
+
+  ir.SetInsertPoint(Done);
+  auto Result = ir.CreatePHI(Value->getType(), 2);
+  Result->addIncoming(llvm::Constant::getNullValue(Value->getType()), Before);
+  Result->addIncoming(Value, Run);
+  return Result;
 }
 
 std::unique_ptr<llvm::IRBuilder<>::FastMathFlagGuard>

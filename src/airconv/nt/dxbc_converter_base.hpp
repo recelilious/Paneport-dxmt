@@ -14,10 +14,13 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Changed for Paneport on 2026-12-31: helpers for atomics that must not run past the end of a view.
  */
 
 #pragma once
 #include "llvm/ADT/Optional.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/FMF.h"
 #include "llvm/IR/IRBuilder.h"
@@ -500,6 +503,12 @@ public:
   llvm::Value * CreateGEPInt32WithBoundCheck(BufferResourceHandle &Buffer, llvm::Value* Index);
 
   llvm::Value * CreateGEPInt32WithBoundCheck(AtomicBufferResourceHandle &Buffer, llvm::Value* Index);
+
+  llvm::Value *CreateAtomicWithBoundCheck(
+      AtomicBufferResourceHandle &Buffer, llvm::Value *Index, llvm::function_ref<llvm::Value *(llvm::Value *)> Atomic
+  );
+
+  llvm::Value *CreateAtomicIf(llvm::Value *Condition, llvm::function_ref<llvm::Value *()> Atomic);
 
   [[nodiscard]]
   std::unique_ptr<llvm::IRBuilder<>::FastMathFlagGuard> UseFastMath(bool OptOut);
