@@ -28,7 +28,7 @@
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
  * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
  * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw
- * without a vertex shader is left out.
+ * without a vertex shader is left out. A pipeline that reads the indices itself is made for their format.
  */
 
 #include "Metal.hpp"
@@ -4793,6 +4793,17 @@ public:
   };
 
   template <bool IndexedDraw>
+  SM50_INDEX_BUFFER_FORMAT
+  GetIndexBufferFormat() {
+    if constexpr (IndexedDraw) {
+      return state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? SM50_INDEX_BUFFER_FORMAT_UINT32
+                                                                             : SM50_INDEX_BUFFER_FORMAT_UINT16;
+    } else {
+      return SM50_INDEX_BUFFER_FORMAT_NONE;
+    }
+  }
+
+  template <bool IndexedDraw>
   void
   InitializeGraphicsPipelineDesc(MTL_GRAPHICS_PIPELINE_DESC &Desc) {
     // TODO: reduce branching
@@ -4844,20 +4855,17 @@ public:
     } else {
       Desc.GSStripTopology = false;
     }
-    if constexpr (IndexedDraw) {
-      Desc.IndexBufferFormat = state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT
-                                   ? SM50_INDEX_BUFFER_FORMAT_UINT32
-                                   : SM50_INDEX_BUFFER_FORMAT_UINT16;
-    } else {
-      Desc.IndexBufferFormat = SM50_INDEX_BUFFER_FORMAT_NONE;
-    }
+    Desc.IndexBufferFormat = GetIndexBufferFormat<IndexedDraw>();
     Desc.SampleCount = state_.OutputMerger.SampleCount;
   }
 
   template <bool IndexedDraw>
   DrawCallStatus
   FinalizeTessellationRenderPipeline() {
-    if (cmdbuf_state == CommandBufferState::TessellationRenderPipelineReady)
+    // The shader of such a pipeline reads the indices itself, so it fits only the draws with their format
+    auto index_buffer_format = GetIndexBufferFormat<IndexedDraw>();
+    if (cmdbuf_state == CommandBufferState::TessellationRenderPipelineReady &&
+        mesh_pipeline_index_format_ == index_buffer_format)
       return DrawCallStatus::Tessellation;
     auto HS = GetManagedShader<PipelineStage::Hull>();
     if (!HS) {
@@ -4916,6 +4924,7 @@ public:
     });
 
     cmdbuf_state = CommandBufferState::TessellationRenderPipelineReady;
+    mesh_pipeline_index_format_ = index_buffer_format;
 
     if (previous_render_pipeline_state != CommandBufferState::TessellationRenderPipelineReady) {
       state_.InputAssembler.VertexBuffers.set_dirty();
@@ -4937,7 +4946,10 @@ public:
   template <bool IndexedDraw>
   DrawCallStatus
   FinalizeGeometryRenderPipeline() {
-    if (cmdbuf_state == CommandBufferState::GeometryRenderPipelineReady)
+    // See FinalizeTessellationRenderPipeline()
+    auto index_buffer_format = GetIndexBufferFormat<IndexedDraw>();
+    if (cmdbuf_state == CommandBufferState::GeometryRenderPipelineReady &&
+        mesh_pipeline_index_format_ == index_buffer_format)
       return DrawCallStatus::Geometry;
     if (!SwitchToRenderEncoder()) {
       return DrawCallStatus::Invalid;
@@ -4961,6 +4973,7 @@ public:
     });
 
     cmdbuf_state = CommandBufferState::GeometryRenderPipelineReady;
+    mesh_pipeline_index_format_ = index_buffer_format;
 
     if (previous_render_pipeline_state != CommandBufferState::GeometryRenderPipelineReady) {
       state_.InputAssembler.VertexBuffers.set_dirty();
@@ -5335,6 +5348,8 @@ protected:
   MTLD3D11Device *device;
   CommandBufferState cmdbuf_state = CommandBufferState::Idle;
   CommandBufferState previous_render_pipeline_state = CommandBufferState::Idle;
+  // of the ready pipeline with a geometry shader or tessellation
+  SM50_INDEX_BUFFER_FORMAT mesh_pipeline_index_format_ = SM50_INDEX_BUFFER_FORMAT_NONE;
   bool stream_output_only_pass_ = false; // the current pass has no attachment and no UAV
   ContextInternalState &ctx_state;
   ContextInternalState::device_mutex_t &mutex;
