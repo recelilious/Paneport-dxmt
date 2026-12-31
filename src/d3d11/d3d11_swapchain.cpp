@@ -2,6 +2,7 @@
 // Changed for Paneport on 2026-12-22: spatial upscaling to the size of the screen, with a fallback where MetalFX cannot scale.
 // Changed for Paneport on 2026-12-23: a window that covers only a part of the monitor is scaled in its own shape.
 // Changed for Paneport on 2026-12-24: ResizeBuffers keeps the buffer count that it is given.
+// Changed for Paneport on 2026-12-31: the present intervals keep their length after full screen.
 #include "d3d11_swapchain.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
@@ -447,7 +448,15 @@ public:
     if (!wsi::restoreDisplayMode(hMonitor))
       return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
 
+    // The present intervals count refreshes of the restored mode
     init_refresh_rate_ = DBL_MAX;
+    wsi::WsiMode restored_mode;
+    if (wsi::getCurrentDisplayMode(hMonitor, &restored_mode) &&
+        restored_mode.refreshRate.denominator != 0 &&
+        restored_mode.refreshRate.numerator != 0) {
+      init_refresh_rate_ = (double)restored_mode.refreshRate.numerator /
+                           (double)restored_mode.refreshRate.denominator;
+    }
     return S_OK;
   }
 
