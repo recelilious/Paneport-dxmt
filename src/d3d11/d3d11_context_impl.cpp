@@ -30,7 +30,7 @@
  * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw without a vertex shader is
  * left out. A pipeline that reads the indices itself is made for their format, and the table of vertex buffers for the
  * layout. Constant buffers that are set without a range start at 0 again. A clear of one slice of a 3D texture
- * clears that slice.
+ * clears that slice. A read-only depth stencil view is not written.
  */
 
 #include "Metal.hpp"
@@ -5066,7 +5066,7 @@ public:
         auto encoder = enc.currentRenderEncoder();
         auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setdsso>();
         cmd.type = WMTRenderCommandSetDSSO;
-        cmd.dsso = state->GetDepthStencilState(encoder->dsv_planar_flags);
+        cmd.dsso = state->GetDepthStencilState(encoder->dsv_planar_flags, encoder->dsv_readonly_flags);
         cmd.stencil_ref = stencil_ref;
       });
     }
