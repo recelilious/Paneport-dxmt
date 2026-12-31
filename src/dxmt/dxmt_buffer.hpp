@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+// Changed for Paneport on 2026-12-31: a buffer keeps the place up to which stream output has filled it.
 #pragma once
 
 #include "Metal.hpp"
@@ -203,6 +204,12 @@ public:
   length() {
     return length_;
   };
+
+  /**
+  Where stream output goes on in this buffer, in bytes from its start. The buffer keeps it when it is unbound, and only
+  the encoding thread uses it, so that it follows the draws in the order in which they run.
+  */
+  uint64_t stream_output_filled = 0;
 
   WMTPixelFormat pixelFormat(BufferViewKey view) const {
     return viewDescriptors_[view.index].format;

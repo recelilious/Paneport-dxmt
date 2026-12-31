@@ -16,6 +16,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-23: a command list that another one executes finds its queries.
+ *
+ * Changed for Paneport on 2026-12-31: stream output goes on where it ended and stops at the end of the buffers.
  */
 
 #pragma once
@@ -104,8 +106,21 @@ struct UnorderedAccessViewBinding {
 
 struct StreamOutputBinding {
   Rc<Buffer> buffer;
-  uint64_t offset;
-  Rc<Buffer> counter;
+  BufferAllocation *allocation; // what the encoder below has made ready to be written, or null
+  uint64_t address;             // of its first byte
+  EncoderId encoder;
+};
+
+/**
+What a draw of the stream output of a vertex shader needs to know: the CPU knows it, unless the draw is indirect.
+*/
+struct StreamOutputDraw {
+  uint32_t strides[kStreamOutputSlots]; // 0 for a slot that the shader does not write
+  uint32_t primitive_size;              // in vertices
+  bool strip;
+  bool indexed;
+  uint32_t vertex_count;
+  uint32_t instance_count; // 0 for an indirect draw
 };
 
 enum class EncoderType {
@@ -476,16 +491,13 @@ public:
 
   template <PipelineStage stage> void bindOutputTexture(unsigned slot, Rc<Texture> &&texture, uint64_t viewId);
 
-  void bindStreamOutputBuffer(unsigned slot, unsigned offset, Rc<Buffer> &&buffer, Rc<Buffer> &&counter) {
-    auto &entry = so_[slot];
-    entry.buffer = std::move(buffer);
-    entry.offset = offset;
-    entry.counter = std::move(counter);
-  }
-  
-  void bindStreamOutputBufferOffset(unsigned slot, unsigned offset) {
-    auto &entry = so_[slot];
-    entry.offset = offset;
+  /**
+  An offset of ~0u goes on where the last write into the buffer ended.
+  */
+  void bindStreamOutputBuffer(unsigned slot, unsigned offset, Rc<Buffer> &&buffer) {
+    if (buffer.ptr() && offset != ~0u)
+      buffer->stream_output_filled = offset;
+    so_[slot] = {std::move(buffer), nullptr, 0, {}};
   }
 
   void
@@ -523,6 +535,7 @@ public:
     resview_ = {{}};
     om_uav_ = {{}};
     cs_uav_ = {{}};
+    so_ = {{}};
   }
 
   template <PipelineKind kind> void encodeVertexBuffers(uint32_t ia_slot_mask, uint64_t argument_buffer_offset);
@@ -536,7 +549,7 @@ public:
       const MTL_SHADER_REFLECTION *reflection, const MTL_SM50_SHADER_ARGUMENT *arguments,
       uint64_t argument_buffer_offset
   );
-  template <PipelineKind kind> void encodeStreamOutputBuffers(uint64_t offset);
+  void encodeStreamOutputTargets(uint64_t offset, const StreamOutputDraw &draw);
 
   void retainAllocation(Allocation* allocation);
 

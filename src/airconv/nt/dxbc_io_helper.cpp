@@ -1,4 +1,5 @@
-// Changed for Paneport on 2026-12-31: stream output goes to the buffer of its output slot.
+// Changed for Paneport on 2026-12-31: stream output goes to the buffer of its output slot, behind what the draws and
+// instances before wrote, and not past the number of vertices that the draw may write.
 #include "dxbc_io_helper.hpp"
 #include "../airconv_error.hpp"
 #include "../dxbc_converter.hpp"
@@ -375,33 +376,45 @@ IOHelper::PopulateDefaultCoverageMask(llvm::Value *StructRet, uint32_t to_elemen
 llvm::Value *
 IOHelper::PopulateOutputStreamOutput(
     llvm::Value *StructRet, const SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *vertex_so,
-    uint32_t base_vertex_arg_index, uint32_t vertex_id_arg_index, uint32_t stream_output_table_arg_index
+    uint32_t stream_output_table_arg_index
 ) {
-  auto base_vertex = function->getArg(base_vertex_arg_index);
-  auto vertex_id = function->getArg(vertex_id_arg_index);
   auto so_entries_type = types._dxmt_stream_output_buffer_entry;
   auto so_entries = ir.CreateBitCast(
       function->getArg(stream_output_table_arg_index),
       so_entries_type->getPointerTo((uint32_t)air::AddressSpace::constant)
   );
-  auto adjusted_vertex_id = ir.CreateSub(vertex_id, base_vertex);
+  llvm::Value *entries[4];
+  for (unsigned slot = 0; slot < 4; slot++)
+    entries[slot] =
+        ir.CreateLoad(so_entries_type, ir.CreateConstInBoundsGEP1_32(so_entries_type, so_entries, slot));
+
+  /* All entries hold the same two numbers. The instances follow each other, each with its whole primitives alone. */
+  auto last_vertex = ir.CreateExtractValue(entries[0], {1});
+  auto vertex_limit = ir.CreateExtractValue(entries[0], {2});
+  auto index = ir.CreateAdd(ir.CreateMul(io.instance_id, ir.CreateAdd(last_vertex, air.getInt(1))), io.vertex_id);
+  auto write = llvm::BasicBlock::Create(ir.getContext(), "stream_output", function);
+  auto write_end = llvm::BasicBlock::Create(ir.getContext(), "stream_output_end", function);
+  ir.CreateCondBr(
+      ir.CreateAnd(ir.CreateICmpULE(io.vertex_id, last_vertex), ir.CreateICmpULT(index, vertex_limit)), write, write_end
+  );
+
+  ir.SetInsertPoint(write);
   auto output_regs = ir.CreateBitOrPointerCast(io.output.ptr_int4, llvm::PointerType::get(types._int, 0));
   for (unsigned i = 0; i < vertex_so->num_elements; i++) {
     auto &element = vertex_so->elements[i];
     if (element.reg_id == 0xffffffff)
       continue;
     auto ptr = ir.CreateConstGEP1_32(types._int, output_regs, (unsigned)(element.reg_id * 4 + element.component));
-    auto target_offset = ir.CreateAdd(
-        ir.CreateMul(adjusted_vertex_id, air.getInt(vertex_so->strides[element.output_slot])),
-        air.getInt(element.offset)
+    auto stride = air.getInt(vertex_so->strides[element.output_slot]);
+    auto target_offset = ir.CreateAdd(ir.CreateMul(index, stride), air.getInt(element.offset));
+    auto target_ptr = ir.CreateGEP(
+        types._int, ir.CreateExtractValue(entries[element.output_slot], {0}), {ir.CreateLShr(target_offset, 2)}
     );
-    auto slot_entry = ir.CreateLoad(
-        so_entries_type, ir.CreateConstInBoundsGEP1_32(so_entries_type, so_entries, element.output_slot)
-    );
-    auto target_ptr =
-        ir.CreateGEP(types._int, ir.CreateExtractValue(slot_entry, {0}), {ir.CreateLShr(target_offset, 2)});
     ir.CreateStore(ir.CreateLoad(types._int, ptr), target_ptr, true);
   }
+  ir.CreateBr(write_end);
+
+  ir.SetInsertPoint(write_end);
   return StructRet;
 }
 

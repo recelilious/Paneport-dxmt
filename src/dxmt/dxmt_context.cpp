@@ -17,6 +17,7 @@
  */
 
 // Changed for Paneport on 2026-12-03: a present without a drawable is skipped.
+// Changed for Paneport on 2026-12-31: stream output goes on where it ended and stops at the end of the buffers.
 #include "dxmt_context.hpp"
 #include "Metal.hpp"
 #include "dxmt_command_queue.hpp"
@@ -122,47 +123,80 @@ ArgumentEncodingContext::encodeVertexBuffers(uint32_t slot_mask, uint64_t offset
 }
 struct SO_BUFFER_ENTRY {
   uint64_t buffer_handle;
-  uint64_t counter_handle;
+  uint32_t last_vertex;  // of an instance: the vertices behind it make no whole primitive
+  uint32_t vertex_limit; // how many vertices of all instances may be written
 };
 
-template <>
+/**
+Direct3D writes whole primitives, one after the other, as long as the next one fits into every bound buffer. The vertex
+shader cannot count, so the place of each vertex comes from its number and the number of its instance.
+
+Two kinds of draw write other places than in Direct3D. An indexed draw writes each vertex once, at its index, and a
+strip is not taken apart into its triangles or lines, because the vertex shader runs once for each vertex. Both stay in
+the bytes that Direct3D would write. The place moves as in Direct3D in both, so that the draws behind them land and are
+counted as there, though a strip leaves the end of its own bytes as they were.
+*/
 void
-ArgumentEncodingContext::encodeStreamOutputBuffers<PipelineKind::Ordinary>(uint64_t offset) {
-
+ArgumentEncodingContext::encodeStreamOutputTargets(uint64_t offset, const StreamOutputDraw &draw) {
   SO_BUFFER_ENTRY *entries = getMappedArgumentBuffer<SO_BUFFER_ENTRY>(offset);
+  auto encoder_id = currentEncoder()->id;
+  const bool indirect = draw.instance_count == 0;
 
+  uint64_t room = ~0u; // in vertices, the smallest of all buffers
   for (unsigned slot = 0; slot < kStreamOutputSlots; slot++) {
+    entries[slot] = {};
+    if (!draw.strides[slot])
+      continue;
     auto &state = so_[slot];
-    auto &buffer = state.buffer;
-    if (!buffer.ptr()) {
-      entries[slot].buffer_handle = 0;
-      entries[slot].counter_handle = 0;
+    if (!state.buffer.ptr()) {
+      room = 0;
       continue;
     }
-    auto [buffer_alloc, buffer_offset] = access<PipelineStage::Vertex>(buffer, state.offset, 0, ResourceAccess::Write);
-    entries[slot].buffer_handle = buffer_alloc->gpuAddress() + buffer_offset + state.offset;
-    entries[slot].counter_handle = 0; // TODO(stream-output): counter & buffer_filled_size
-    makeResident<PipelineStage::Vertex, PipelineKind::Ordinary>(buffer.ptr(), false, true);
-  };
-  {
-    auto &cmd = encodeRenderCommand<wmtcmd_render_setbufferoffset>();
-    cmd.offset = getFinalArgumentBufferOffset(offset);
-    cmd.index = SM50_BINDING_INDEX_STREAM_OUTPUT0;
-    cmd.type = WMTRenderCommandSetVertexBufferOffset;
+    /* The draws of one binding write behind each other, so only the first needs a barrier against what the pass did
+       to the buffer before. */
+    if (!state.allocation || state.encoder != encoder_id) {
+      auto [buffer_alloc, buffer_offset] = access<PipelineStage::Vertex>(state.buffer, 0, 0, ResourceAccess::Write);
+      makeResident<PipelineStage::Vertex, PipelineKind::Ordinary>(state.buffer.ptr(), false, true);
+      state.allocation = buffer_alloc;
+      state.address = buffer_alloc->gpuAddress() + buffer_offset;
+      state.encoder = encoder_id;
+    }
+    auto filled = state.buffer->stream_output_filled;
+    auto length = state.buffer->length();
+    entries[slot].buffer_handle = state.address + filled;
+    room = std::min(room, length > filled ? (length - filled) / draw.strides[slot] : 0);
   }
 
-  currentRenderEncoder()->use_emulated_so = 1;
-}
+  const uint64_t size = draw.primitive_size;
+  uint64_t primitives = draw.vertex_count / size;
+  if (draw.strip)
+    primitives = draw.vertex_count < size ? 0 : draw.vertex_count - size + 1;
+  const uint64_t vertices = draw.strip && primitives ? draw.vertex_count : primitives * size;
+  /* Only whole primitives of the room, also for a strip: Direct3D writes no more than that. */
+  const uint64_t limit = std::min(indirect ? ~0ull : vertices * draw.instance_count, room / size * size);
+  const uint64_t written = std::min(primitives * draw.instance_count, room / size); // primitives, as Direct3D counts
 
-template <>
-void
-ArgumentEncodingContext::encodeStreamOutputBuffers<PipelineKind::Tessellation>(uint64_t offset) {
-  ERR("unimplemented stream output from tessellation pipeline");
-}
-template <>
-void
-ArgumentEncodingContext::encodeStreamOutputBuffers<PipelineKind::Geometry>(uint64_t offset) {
-  ERR("unimplemented stream output from geometry pipeline");
+  for (unsigned slot = 0; slot < kStreamOutputSlots; slot++) {
+    /* ~0u takes every vertex and puts all instances at one place. */
+    entries[slot].last_vertex = indirect || draw.indexed ? ~0u : uint32_t(vertices) - 1;
+    entries[slot].vertex_limit = limit;
+    if (!draw.strides[slot] || !so_[slot].buffer.ptr())
+      continue;
+    if (indirect)
+      so_[slot].allocation = nullptr; // the next draw writes the same bytes and needs a barrier
+    else
+      so_[slot].buffer->stream_output_filled += written * size * draw.strides[slot];
+  }
+  /* Only the GPU knows the counts of an indirect draw. */
+  if (indirect)
+    setCompatibilityFlag(FeatureCompatibility::UnsupportedStreamOutputAppending);
+
+  auto &cmd = encodeRenderCommand<wmtcmd_render_setbufferoffset>();
+  cmd.offset = getFinalArgumentBufferOffset(offset);
+  cmd.index = SM50_BINDING_INDEX_STREAM_OUTPUT0;
+  cmd.type = WMTRenderCommandSetVertexBufferOffset;
+
+  currentRenderEncoder()->use_emulated_so = 1;
 }
 
 template void ArgumentEncodingContext::encodeConstantBuffers<PipelineStage::Vertex, PipelineKind::Ordinary>(
@@ -1384,7 +1418,9 @@ ArgumentEncodingContext::checkEncoderRelation(EncoderData *former, EncoderData *
 
     if (isEncoderSignatureMatched(r0, r1) &&
         // can't merge if latter's vertex wait for former's fragment
-        !r1->fence_wait_vertex.intersectedWith(r0->fence_update)) {
+        !r1->fence_wait_vertex.intersectedWith(r0->fence_update) &&
+        // or for its vertex stage: that wait would be lost, and one encoder needs a barrier in its place
+        !r1->fence_wait_vertex.intersectedWith(r0->fence_update_vertex)) {
       for (unsigned i = 0; i < r0->render_target_count; i++) {
         auto &a0 = r0->colors[i];
         auto &a1 = r1->colors[i];

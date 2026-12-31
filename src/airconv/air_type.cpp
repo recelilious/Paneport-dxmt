@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: a stream output entry holds the vertices that a draw may write.
 #include "air_type.hpp"
 #include "air_signature.hpp"
 #include "llvm/IR/DerivedTypes.h"
@@ -64,7 +65,8 @@ AirType::AirType(LLVMContext &context) : context(context) {
     context,
     {
       _int->getPointerTo((uint32_t)AddressSpace::device),
-      _int->getPointerTo((uint32_t)AddressSpace::device),
+      _int, // the last vertex of an instance
+      _int, // how many vertices the draw may write
     },
     "dxmt_stream_output_buffer_entry"
   );

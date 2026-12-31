@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: the writer of stream output takes the numbers of vertex and instance itself.
 #pragma once
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/Support/Error.h"
@@ -68,7 +69,7 @@ public:
 
   llvm::Value *PopulateOutputStreamOutput(
       llvm::Value *StructRet, const SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *VertexSO,
-      uint32_t BaseVertexArgumentIndex, uint32_t VertexIDArgumentIndex, uint32_t StreamOutputTableArgumentIndex
+      uint32_t StreamOutputTableArgumentIndex
   );
 
   void PopulateMeshOutputRenderTargetArrayIndex(uint32_t FromRegister, uint32_t Mask, llvm::Value *PrimitiveId);

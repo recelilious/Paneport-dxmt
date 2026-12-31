@@ -26,7 +26,7 @@
  * Changed for Paneport on 2026-12-24: the draws and dispatches of a pipeline that Metal refused are left out.
  *
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
- * counted in 64 bits.
+ * counted in 64 bits. Stream output goes on behind the last draw and stops at the end of the buffers.
  */
 
 #include "Metal.hpp"
@@ -1346,6 +1346,7 @@ public:
     if (status == DrawCallStatus::Tessellation) {
       return TessellationDraw(ControlPointCount, VertexCount, 1, StartVertexLocation, 0);
     }
+    EmitStreamOutput(VertexCount, 1);
     EmitOP([Primitive, StartVertexLocation, VertexCount](ArgumentEncodingContext& enc) {
       enc.bumpVisibilityResultOffset();
       enc.resolveRenderPassBarrier();
@@ -1384,6 +1385,7 @@ public:
     auto IndexBufferOffset =
         state_.InputAssembler.IndexBufferOffset +
         StartIndexLocation * (state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? 4 : 2);
+    EmitStreamOutput<true>(IndexCount, 1);
     EmitOP([IndexType, IndexBufferOffset, Primitive, IndexCount, BaseVertexLocation](ArgumentEncodingContext &enc) {
       enc.bumpVisibilityResultOffset();
       auto [index_buffer, index_sub_offset] = enc.currentIndexBuffer();
@@ -1424,6 +1426,7 @@ public:
           ControlPointCount, VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation
       );
     }
+    EmitStreamOutput(VertexCountPerInstance, InstanceCount);
     EmitOP([Primitive, StartVertexLocation, VertexCountPerInstance, InstanceCount,
           StartInstanceLocation](ArgumentEncodingContext &enc) {
       enc.bumpVisibilityResultOffset();
@@ -1471,6 +1474,7 @@ public:
     auto IndexBufferOffset =
         state_.InputAssembler.IndexBufferOffset +
         StartIndexLocation * (state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? 4 : 2);
+    EmitStreamOutput<true>(IndexCountPerInstance, InstanceCount);
     EmitOP([IndexType, IndexBufferOffset, Primitive, InstanceCount, BaseVertexLocation, StartInstanceLocation,
           IndexCountPerInstance](ArgumentEncodingContext &enc) {
       enc.bumpVisibilityResultOffset();
@@ -1671,6 +1675,7 @@ public:
         state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? WMTIndexTypeUInt32 : WMTIndexTypeUInt16;
     auto IndexBufferOffset = state_.InputAssembler.IndexBufferOffset;
     if (auto bindable = GetResourceCommon(pBufferForArgs)) {
+      EmitStreamOutput<true>(0, 0);
       EmitOP([IndexType, IndexBufferOffset, Primitive, ArgBuffer = bindable->buffer(),
               AlignedByteOffsetForArgs](ArgumentEncodingContext &enc) {
         auto [buffer, buffer_offset] = enc.access<PipelineStage::Vertex>(
@@ -1710,6 +1715,7 @@ public:
       return TessellationDrawIndirect(ControlPointCount, pBufferForArgs, AlignedByteOffsetForArgs);
     }
     if (auto bindable = GetResourceCommon(pBufferForArgs)) {
+      EmitStreamOutput(0, 0);
       EmitOP([Primitive, ArgBuffer = bindable->buffer(), AlignedByteOffsetForArgs](ArgumentEncodingContext &enc) {
         auto [buffer, buffer_offset] = enc.access<PipelineStage::Vertex>(
             ArgBuffer, AlignedByteOffsetForArgs, sizeof(DXMT_DRAW_ARGUMENTS), ResourceAccess::Read
@@ -2303,35 +2309,29 @@ public:
       if (pBuffer && (pBuffer->bindFlags() & D3D11_BIND_STREAM_OUTPUT)) {
         bool replaced = false;
         auto &entry = state_.StreamOutput.Targets.bind(slot, {pBuffer}, replaced);
-        if (!replaced) {
-          auto offset = pOffsets ? pOffsets[slot] : 0;
-          if (offset != entry.Offset) {
-            state_.StreamOutput.Targets.set_dirty(slot);
-            entry.Offset = offset;
-            EmitST([=, buffer = pBuffer->buffer()](ArgumentEncodingContext &enc) mutable {
-              enc.bindStreamOutputBufferOffset(slot, offset);
-            });
-          }
-          continue;
+        auto offset = pOffsets ? pOffsets[slot] : 0;
+        entry.Offset = offset;
+        if (replaced) {
+          entry.Buffer = pBuffer;
+          SOResolveSRVHazard(pBuffer);
+          ResolveIAHazard(pBuffer);
         }
-        entry.Buffer = pBuffer;
-        entry.Offset = pOffsets ? pOffsets[slot] : 0;
-        SOResolveSRVHazard(pBuffer);
-        ResolveIAHazard(pBuffer);
         /**
          * We should also unbind output of hazard, but
          * - `ValidateMultiSOTargets` checks all SO hazard-free
          * - UAV resource cannot be SO at the same time
          * - DSV can't even be a buffer
          * - RTV is questionable: we don't support buffer-backed RTV at the moment
+         *
+         * The same buffer at the same offset is bound again too: Direct3D then starts at that offset again.
          */
         EmitST([=, buffer = pBuffer->buffer()](ArgumentEncodingContext &enc) mutable {
-          enc.bindStreamOutputBuffer(slot, entry.Offset, forward_rc(buffer), {});
+          enc.bindStreamOutputBuffer(slot, offset, forward_rc(buffer));
         });
       } else {
         state_.StreamOutput.Targets.unbind(slot);
         EmitST([=](ArgumentEncodingContext &enc) mutable {
-          enc.bindStreamOutputBuffer(slot, 0, {}, {});
+          enc.bindStreamOutputBuffer(slot, 0, {});
         });
       }
     }
@@ -4574,10 +4574,6 @@ public:
     state_.ShaderStages[PipelineStage::Geometry].Samplers.set_dirty();
     state_.ShaderStages[PipelineStage::Geometry].SRVs.set_dirty();
     state_.InputAssembler.VertexBuffers.set_dirty();
-    {
-      if (state_.StreamOutput.Targets.any_bound())
-        state_.StreamOutput.Targets.set_dirty();
-    }
     state_.OutputMerger.UAVs.set_dirty();
     dirty_state.set(
         DirtyState::BlendFactorAndStencilRef, DirtyState::RasterizerState, DirtyState::DepthStencilState,
@@ -5003,7 +4999,6 @@ public:
       return status;
     }
     UpdateVertexBuffer();
-    UpdateSOTargets();
     if (dirty_state.any(DirtyState::DepthStencilState)) {
       IMTLD3D11DepthStencilState *state =
           state_.OutputMerger.DepthStencilState ? state_.OutputMerger.DepthStencilState : default_depth_stencil_state;
@@ -5150,23 +5145,41 @@ public:
     return true;
   }
 
+  /**
+  Gives an ordinary draw with a stream output layout its table: where it writes and how much. Where that is depends on
+  the draws before it, which only the encoding thread knows in their order.
+  An instance count of 0 stands for an indirect draw.
+  */
+  template <bool IndexedDraw = false>
   void
-  UpdateSOTargets() {
-    if (!state_.ShaderStages[PipelineStage::Geometry].Shader)
+  EmitStreamOutput(UINT VertexCount, UINT InstanceCount) {
+    auto so_layout = com_cast<IMTLD3D11StreamOutputLayout>(state_.ShaderStages[PipelineStage::Geometry].Shader.ptr());
+    if (likely(!so_layout))
       return;
-    if (!state_.StreamOutput.Targets.any_dirty())
-      return;
 
-    auto offset = PreAllocateArgumentBuffer(16 /* size of two pointer */ * kStreamOutputSlots, 32);
+    StreamOutputDraw draw = {};
+    MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC *elements;
+    so_layout->GetStreamOutputElements(&elements, draw.strides);
+    switch (state_.InputAssembler.Topology) {
+    case D3D_PRIMITIVE_TOPOLOGY_LINELIST:
+    case D3D_PRIMITIVE_TOPOLOGY_LINESTRIP:
+      draw.primitive_size = 2;
+      break;
+    case D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST:
+    case D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP:
+      draw.primitive_size = 3;
+      break;
+    default:
+      draw.primitive_size = 1;
+      break;
+    }
+    draw.strip = is_strip_topology(state_.InputAssembler.Topology);
+    draw.indexed = IndexedDraw;
+    draw.vertex_count = VertexCount;
+    draw.instance_count = InstanceCount;
 
-    if (cmdbuf_state == CommandBufferState::RenderPipelineReady)
-      EmitST([=](ArgumentEncodingContext &enc) { enc.encodeStreamOutputBuffers<PipelineKind::Ordinary>(offset); });
-    else if (cmdbuf_state == CommandBufferState::TessellationRenderPipelineReady)
-      EmitST([=](ArgumentEncodingContext &enc) { enc.encodeStreamOutputBuffers<PipelineKind::Tessellation>(offset); });
-    else if (cmdbuf_state == CommandBufferState::GeometryRenderPipelineReady)
-      EmitST([=](ArgumentEncodingContext &enc) { enc.encodeStreamOutputBuffers<PipelineKind::Geometry>(offset); });
-
-    state_.StreamOutput.Targets.clear_dirty();
+    auto offset = PreAllocateArgumentBuffer(16 /* size of an entry */ * kStreamOutputSlots, 32);
+    EmitST([=](ArgumentEncodingContext &enc) { enc.encodeStreamOutputTargets(offset, draw); });
   }
 
   template <PipelineStage Stage>
@@ -5218,6 +5231,12 @@ public:
       RestoreEncodingContextStageState<PipelineStage::Hull>();
       RestoreEncodingContextStageState<PipelineStage::Domain>();
       RestoreEncodingContextStageState<PipelineStage::Compute>();
+    }
+
+    for (const auto &[slot, entry] : state_.StreamOutput.Targets) {
+      EmitST([=, buffer = entry.Buffer->buffer()](ArgumentEncodingContext &enc) mutable {
+        enc.bindStreamOutputBuffer(slot, ~0u, forward_rc(buffer)); // goes on where it was
+      });
     }
 
     for (const auto &[slot, entry] : state_.OutputMerger.UAVs) {

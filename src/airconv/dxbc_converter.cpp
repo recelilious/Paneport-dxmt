@@ -619,8 +619,6 @@ llvm::Error convert_dxbc_vertex_shader(
     }
   }
   if (vertex_so) {
-    auto bv = func_signature.DefineInput(air::InputBaseVertex{});
-    auto vid = func_signature.DefineInput(air::InputVertexID{});
     auto so_table = func_signature.DefineInput(air::ArgumentBindingBuffer{
       .buffer_size = {},
       .location_index = SM50_BINDING_INDEX_STREAM_OUTPUT0,
@@ -632,7 +630,7 @@ llvm::Error convert_dxbc_vertex_shader(
       .raster_order_group = {}
     });
     epilogue.Add([=](llvm::Value *value, IOHelper &io) -> llvm::Expected<llvm::Value *> {
-      return io.PopulateOutputStreamOutput(value, vertex_so, bv, vid, so_table);
+      return io.PopulateOutputStreamOutput(value, vertex_so, so_table);
     });
   }
 
