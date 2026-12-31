@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: pipelines with other stream output layouts are other pipelines.
 #pragma once
 
 #include "Metal.hpp"
@@ -55,6 +56,8 @@ template <> struct hash<MTL_GRAPHICS_PIPELINE_DESC> {
     state.add((size_t)v.HullShader);
     state.add((size_t)v.DomainShader);
     state.add((size_t)v.GeometryShader);
+    state.add((size_t)v.SOLayout);
+    state.add((size_t)v.RasterizationEnabled);
     state.add((size_t)v.InputLayout);
     /* don't add blend */
     // state.add((size_t)v.BlendState);
@@ -125,6 +128,7 @@ template <> struct equal_to<MTL_GRAPHICS_PIPELINE_DESC> {
            (x.PixelShader == y.PixelShader) && (x.HullShader == y.HullShader) &&
            (x.DomainShader == y.DomainShader) && 
            (x.GeometryShader == y.GeometryShader) &&
+           (x.SOLayout == y.SOLayout) &&
            (x.InputLayout == y.InputLayout) &&
            (x.DepthStencilFormat == y.DepthStencilFormat) &&
            (x.TopologyClass == y.TopologyClass) &&

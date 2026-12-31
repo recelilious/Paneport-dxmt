@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: strides of a stream output declaration as Direct3D takes and refuses them.
 #include "d3d11_pipeline_cache.hpp"
 #include "airconv_public.h"
 #include "d3d11_device.hpp"
@@ -356,13 +357,20 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
     std::vector<MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC> buffer(NumEntries * 4);
     std::array<uint32_t, 4> strides = {{}};
     uint32_t num_metal_so_elements;
-    if (FAILED(ExtractMTLStreamOutputElements(
+    if (HRESULT hr = ExtractMTLStreamOutputElements(
             device, pShaderBytecode, NumEntries, pEntries, buffer.data(),
-            &num_metal_so_elements))) {
-      return E_FAIL;
+            &num_metal_so_elements, strides.data()); FAILED(hr)) {
+      return hr;
     }
     buffer.resize(num_metal_so_elements);
-    for (unsigned i = 0; i < NumStrides; i++) {
+    /* Without strides of the game the entries of a slot follow each other. A stride of the game has to hold them:
+       a smaller one would let the last vertex write behind the end of the buffer. A slot that is not written keeps
+       the stride 0. */
+    for (unsigned i = 0; NumStrides && i < strides.size(); i++) {
+      if (!strides[i])
+        continue;
+      if (i >= NumStrides || pStrides[i] < strides[i] || pStrides[i] % sizeof(float))
+        return E_INVALIDARG;
       strides[i] = pStrides[i];
     }
     MTL_STREAM_OUTPUT_DESC desc;

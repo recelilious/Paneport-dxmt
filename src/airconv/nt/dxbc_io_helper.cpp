@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: stream output goes to the buffer of its output slot.
 #include "dxbc_io_helper.hpp"
 #include "../airconv_error.hpp"
 #include "../dxbc_converter.hpp"
@@ -383,8 +384,6 @@ IOHelper::PopulateOutputStreamOutput(
       function->getArg(stream_output_table_arg_index),
       so_entries_type->getPointerTo((uint32_t)air::AddressSpace::constant)
   );
-  auto slot0_entry = ir.CreateLoad(so_entries_type, ir.CreateConstInBoundsGEP1_32(so_entries_type, so_entries, 0));
-  auto slot0 = ir.CreateExtractValue(slot0_entry, {0});
   auto adjusted_vertex_id = ir.CreateSub(vertex_id, base_vertex);
   auto output_regs = ir.CreateBitOrPointerCast(io.output.ptr_int4, llvm::PointerType::get(types._int, 0));
   for (unsigned i = 0; i < vertex_so->num_elements; i++) {
@@ -393,10 +392,14 @@ IOHelper::PopulateOutputStreamOutput(
       continue;
     auto ptr = ir.CreateConstGEP1_32(types._int, output_regs, (unsigned)(element.reg_id * 4 + element.component));
     auto target_offset = ir.CreateAdd(
-        ir.CreateMul(adjusted_vertex_id, air.getInt(vertex_so->strides[element.output_slot /* expected to be 0 */])),
+        ir.CreateMul(adjusted_vertex_id, air.getInt(vertex_so->strides[element.output_slot])),
         air.getInt(element.offset)
     );
-    auto target_ptr = ir.CreateGEP(types._int, slot0, {ir.CreateLShr(target_offset, 2)});
+    auto slot_entry = ir.CreateLoad(
+        so_entries_type, ir.CreateConstInBoundsGEP1_32(so_entries_type, so_entries, element.output_slot)
+    );
+    auto target_ptr =
+        ir.CreateGEP(types._int, ir.CreateExtractValue(slot_entry, {0}), {ir.CreateLShr(target_offset, 2)});
     ir.CreateStore(ir.CreateLoad(types._int, ptr), target_ptr, true);
   }
   return StructRet;

@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: the reader of a stream output declaration returns the size of each slot.
 #pragma once
 
 #include "com/com_guid.hpp"
@@ -62,7 +63,7 @@ HRESULT ExtractMTLStreamOutputElements(
     MTLD3D11Device *pDevice, const void *pShaderBytecode, UINT NumEntries,
     const D3D11_SO_DECLARATION_ENTRY *pEntries,
     MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC *pStreamOut,
-    uint32_t *pNumElementsOut);
+    uint32_t *pNumElementsOut, uint32_t SlotSizes[4]);
 
 } // namespace dxmt
 

@@ -1,3 +1,5 @@
+// Changed for Paneport on 2026-12-31: reads a stream output declaration as Direct3D does: several slots, gaps of any
+// length and outputs that share a register.
 #include "d3d11_input_layout.hpp"
 #include "d3d11_device_child.hpp"
 #include "DXBCParser/DXBCUtils.h"
@@ -179,9 +181,10 @@ HRESULT ExtractMTLStreamOutputElements(
     MTLD3D11Device *pDevice, const void *pShaderBytecode, UINT NumEntries,
     const D3D11_SO_DECLARATION_ENTRY *pEntries,
     MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC *pStreamOut,
-    uint32_t *pNumElementsOut) {
+    uint32_t *pNumElementsOut, uint32_t SlotSizes[4]) {
   using namespace microsoft;
   std::array<uint32_t, 4> offsets = {{}};
+  uint32_t written_slots = 0, named_slots = 0;
   uint32_t element_count = 0;
   CSignatureParser parser;
   HRESULT hr = DXBCGetOutputSignature(pShaderBytecode, &parser);
@@ -201,32 +204,17 @@ HRESULT ExtractMTLStreamOutputElements(
           entry.OutputSlot);
       return E_INVALIDARG;
     }
-    // FIXME: support more than 1 output slot
-    if (entry.OutputSlot != 0) {
-      ERR("CreateEmulatedVertexStreamOutputShader: only slot 0 supported");
-      return E_INVALIDARG;
-    }
-    if ((entry.ComponentCount - entry.StartComponent) < 0 ||
-        (entry.ComponentCount + entry.StartComponent) > 4) {
+    named_slots |= 1u << entry.OutputSlot;
+    if (entry.ComponentCount < 1) {
       ERR("CreateEmulatedVertexStreamOutputShader: invalid components");
       return E_INVALIDARG;
     }
-    if ((entry.ComponentCount - entry.StartComponent) == 0) {
-      continue;
-    }
     if (entry.SemanticName == nullptr) {
-      // skip hole
-      for (unsigned i = 0; i < entry.ComponentCount; i++) {
-        auto offset = offsets[entry.OutputSlot];
-        offsets[entry.OutputSlot] += sizeof(float);
-        auto component = entry.StartComponent + i;
-        pStreamOut[element_count++] = {.Register = 0xffffffff,
-                                       .Component = component,
-                                       .OutputSlot = entry.OutputSlot,
-                                       .Offset = offset};
-      }
+      // a gap can be of any length, and nothing is written there: it only moves what follows
+      offsets[entry.OutputSlot] += entry.ComponentCount * sizeof(float);
       continue;
     }
+    written_slots |= 1u << entry.OutputSlot;
     auto pDesc = std::find_if(
         pParameters, pParameters + numParameters,
         [&](const D3D11_SIGNATURE_PARAMETER &Ele) {
@@ -238,16 +226,28 @@ HRESULT ExtractMTLStreamOutputElements(
       return E_INVALIDARG;
     }
     auto reg_id = pDesc->Register;
+    /* Two outputs can share a register, and the declaration counts from the start of the output. */
+    auto first_component = __builtin_ctz(pDesc->Mask) + entry.StartComponent;
+    if (entry.StartComponent + entry.ComponentCount > 4 ||
+        (((1u << entry.ComponentCount) - 1) << first_component) & ~pDesc->Mask) {
+      ERR("CreateEmulatedVertexStreamOutputShader: invalid components");
+      return E_INVALIDARG;
+    }
     for (unsigned i = 0; i < entry.ComponentCount; i++) {
       auto offset = offsets[entry.OutputSlot];
       offsets[entry.OutputSlot] += sizeof(float);
-      auto component = entry.StartComponent + i;
+      uint32_t component = first_component + i;
       pStreamOut[element_count++] = {.Register = reg_id,
                                      .Component = component,
                                      .OutputSlot = entry.OutputSlot,
                                      .Offset = offset};
     }
   }
+  if (named_slots != written_slots) {
+    ERR("CreateEmulatedVertexStreamOutputShader: an output slot with gaps alone");
+    return E_INVALIDARG;
+  }
+  memcpy(SlotSizes, offsets.data(), sizeof(offsets));
   *pNumElementsOut = element_count;
   return S_OK;
 }

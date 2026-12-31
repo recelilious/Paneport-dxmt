@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-23: a new version of the generated shaders, with upstream's fixes to them.
+// Changed for Paneport on 2026-12-31: a new version of the generated shaders, with other stream output.
 #include "stddef.h"
 #include "stdint.h"
 #include "stdbool.h"
@@ -6,7 +7,7 @@
 #ifndef __AIRCONV_H
 #define __AIRCONV_H
 
-#define AIRCONV_VERSION 32
+#define AIRCONV_VERSION 33
 
 #ifdef __cplusplus
 #include <string>
