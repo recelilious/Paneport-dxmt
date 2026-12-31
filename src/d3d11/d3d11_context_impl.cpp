@@ -27,7 +27,7 @@
  *
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
  * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
- * target. DrawAuto draws what it wrote.
+ * target. DrawAuto draws what it wrote. Clears without a view are ignored.
  */
 
 #include "Metal.hpp"
@@ -723,6 +723,10 @@ public:
   ClearRenderTargetView(ID3D11RenderTargetView *pRenderTargetView, const FLOAT ColorRGBA[4]) override {
     std::lock_guard<mutex_t> lock(mutex);
 
+    // Direct3D ignores a clear without a view
+    if (!pRenderTargetView)
+      return;
+
     ClearRenderTargetView(static_cast<D3D11RenderTargetView *>(pRenderTargetView), ColorRGBA);
   }
 
@@ -730,6 +734,9 @@ public:
   STDMETHODCALLTYPE
   ClearUnorderedAccessViewUint(ID3D11UnorderedAccessView *pUnorderedAccessView, const UINT Values[4]) override {
     std::lock_guard<mutex_t> lock(mutex);
+
+    if (!pUnorderedAccessView)
+      return;
 
     ClearUnorderedAccessViewUint(static_cast<D3D11UnorderedAccessView *>(pUnorderedAccessView), Values);
   }
@@ -801,6 +808,9 @@ public:
   ClearUnorderedAccessViewFloat(ID3D11UnorderedAccessView *pUnorderedAccessView, const FLOAT Values[4]) override {
     std::lock_guard<mutex_t> lock(mutex);
 
+    if (!pUnorderedAccessView)
+      return;
+
     ClearUnorderedAccessViewFloat(static_cast<D3D11UnorderedAccessView *>(pUnorderedAccessView), Values);
   }
 
@@ -857,6 +867,9 @@ public:
   ClearDepthStencilView(ID3D11DepthStencilView *pDepthStencilView, UINT ClearFlags, FLOAT Depth, UINT8 Stencil)
       override {
     std::lock_guard<mutex_t> lock(mutex);
+
+    if (!pDepthStencilView)
+      return;
 
     ClearDepthStencilView(static_cast<D3D11DepthStencilView*>(pDepthStencilView), ClearFlags, Depth, Stencil);
   }
