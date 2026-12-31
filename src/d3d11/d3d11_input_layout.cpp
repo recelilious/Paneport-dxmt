@@ -205,7 +205,7 @@ HRESULT ExtractMTLStreamOutputElements(
     MTLD3D11Device *pDevice, const void *pShaderBytecode, UINT NumEntries,
     const D3D11_SO_DECLARATION_ENTRY *pEntries,
     MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC *pStreamOut,
-    uint32_t *pNumElementsOut, uint32_t SlotSizes[4]) {
+    uint32_t *pNumElementsOut, uint32_t SlotSizes[4], bool *pHasPosition) {
   using namespace microsoft;
   std::array<uint32_t, 4> offsets = {{}};
   uint32_t written_slots = 0, named_slots = 0;
@@ -217,6 +217,9 @@ HRESULT ExtractMTLStreamOutputElements(
   }
   const D3D11_SIGNATURE_PARAMETER *pParameters;
   auto numParameters = parser.GetParameters(&pParameters);
+  *pHasPosition = std::any_of(pParameters, pParameters + numParameters, [](const D3D11_SIGNATURE_PARAMETER &Ele) {
+    return Ele.SystemValue == D3D10_SB_NAME_POSITION;
+  });
   for (unsigned i = 0; i < NumEntries; i++) {
     auto entry = pEntries[i];
     if (entry.Stream != 0) {

@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-31: strides of a stream output declaration as Direct3D takes and refuses them.
+// A shader without a position rasterizes no stream.
 #include "d3d11_pipeline_cache.hpp"
 #include "airconv_public.h"
 #include "d3d11_device.hpp"
@@ -357,9 +358,10 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
     std::vector<MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC> buffer(NumEntries * 4);
     std::array<uint32_t, 4> strides = {{}};
     uint32_t num_metal_so_elements;
+    bool has_position;
     if (HRESULT hr = ExtractMTLStreamOutputElements(
             device, pShaderBytecode, NumEntries, pEntries, buffer.data(),
-            &num_metal_so_elements, strides.data()); FAILED(hr)) {
+            &num_metal_so_elements, strides.data(), &has_position); FAILED(hr)) {
       return hr;
     }
     buffer.resize(num_metal_so_elements);
@@ -376,7 +378,10 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
     MTL_STREAM_OUTPUT_DESC desc;
     memcpy(desc.Strides, strides.data(), sizeof(strides));
     desc.Elements = std::move(buffer);
-    desc.RasterizedStream = RasterizedStream;
+    /* Direct3D rasterizes nothing without a position, and Direct3D 10 has no other way to say that nothing is to be
+       rasterized. A pipeline of Metal that rasterizes needs a position, and without the pipeline nothing would be
+       written either. */
+    desc.RasterizedStream = has_position ? RasterizedStream : D3D11_SO_NO_RASTERIZED_STREAM;
     return so_layouts.CreateStateObject(&desc, ppSOLayout);
   };
 
