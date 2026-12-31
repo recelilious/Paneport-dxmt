@@ -18,6 +18,7 @@
 
 // Changed for Paneport on 2026-12-03: a present without a drawable is skipped.
 // Changed for Paneport on 2026-12-31: stream output goes on where it ended and stops at the end of the buffers.
+// Changed for Paneport on 2026-12-31: a clear of one slice of a 3D texture clears that slice.
 #include "dxmt_context.hpp"
 #include "Metal.hpp"
 #include "dxmt_command_queue.hpp"
@@ -504,7 +505,9 @@ ArgumentEncodingContext::retainAllocation(Allocation* allocation) {
 }
 
 void
-ArgumentEncodingContext::clearColor(Rc<Texture> &&texture, uint64_t viewId, unsigned arrayLength, WMTClearColor color) {
+ArgumentEncodingContext::clearColor(
+    Rc<Texture> &&texture, uint64_t viewId, unsigned arrayLength, unsigned depthPlane, WMTClearColor color
+) {
   assert(!encoder_current);
   auto encoder_info = allocate<ClearEncoderData>();
   encoder_info->type = EncoderType::Clear;
@@ -515,6 +518,7 @@ ArgumentEncodingContext::clearColor(Rc<Texture> &&texture, uint64_t viewId, unsi
   encoder_info->color = color;
   SanitizeRTVClearColor(texture->pixelFormat(viewId), encoder_info->color);
   encoder_info->array_length = arrayLength;
+  encoder_info->depth_plane = depthPlane;
   encoder_info->width = texture->width(viewId);
   encoder_info->height = texture->height(viewId);
   encoder_current = encoder_info;
@@ -1169,6 +1173,7 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
         } else {
           info.colors[0].clear_color = data->color;
           info.colors[0].texture = data->attachment.texture();
+          info.colors[0].depth_plane = data->depth_plane;
           info.colors[0].load_action = WMTLoadActionClear;
           info.colors[0].store_action = WMTStoreActionStore;
         }
@@ -1584,7 +1589,8 @@ RenderEncoderColorAttachmentData *
 ArgumentEncodingContext::isClearColorSignatureMatched(ClearEncoderData *clear, RenderEncoderData *render) {
   for (unsigned i = 0; i < render->render_target_count; i++) {
     auto &attachment = render->colors[i];
-    if (attachment.attachment == clear->attachment) {
+    // The views of single slices of a 3D texture are one view of Metal
+    if (attachment.attachment == clear->attachment && attachment.depth_plane == clear->depth_plane) {
       return &attachment;
     }
   }

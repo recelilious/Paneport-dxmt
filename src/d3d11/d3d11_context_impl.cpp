@@ -29,7 +29,8 @@
  * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
  * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw without a vertex shader is
  * left out. A pipeline that reads the indices itself is made for their format, and the table of vertex buffers for the
- * layout. Constant buffers that are set without a range start at 0 again.
+ * layout. Constant buffers that are set without a range start at 0 again. A clear of one slice of a 3D texture
+ * clears that slice.
  */
 
 #include "Metal.hpp"
@@ -4552,8 +4553,9 @@ public:
     auto &props = pRenderTargetView->description();
 
     EmitOP([texture = pRenderTargetView->texture(), view = pRenderTargetView->viewId(),
-          clear_color = std::move(clear_color), array_length = props.RenderTargetArrayLength](ArgumentEncodingContext &enc) mutable {
-      enc.clearColor(forward_rc(texture), view, array_length, clear_color);
+          clear_color = std::move(clear_color), array_length = props.RenderTargetArrayLength,
+          depth_plane = props.DepthPlane](ArgumentEncodingContext &enc) mutable {
+      enc.clearColor(forward_rc(texture), view, array_length, depth_plane, clear_color);
     });
   }
 
