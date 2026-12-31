@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-03: names iOS as the platform of the generated shaders there.
+// Changed for Paneport on 2026-12-31: finds the geometry shaders that only pass their triangle on.
 #include "dxbc_converter.hpp"
 #include "DXBCParser/BlobContainer.h"
 #include "DXBCParser/ShaderBinary.h"
@@ -847,36 +848,58 @@ llvm::Error convertDXBC(
 };
 } // namespace dxmt::dxbc
 
-bool CheckGSBBIsPassThrough(dxmt::dxbc::BasicBlock *bb) {
-  using namespace dxmt::dxbc;
-  if (bb->instructions.any(patterns{
-        [](InstNop &) { return false; }, [](InstMov &mov) { return false; },
-        [](InstEmit &) { return false; }, [](InstCut &) { return false; },
-        [](auto &) { return true; }
-      }))
-    return false;
+/**
+What a geometry shader has done so far.
+*/
+struct GSPassThroughState {
+  std::array<uint8_t, 32> written = {}; // the components of each output since the last emit
+  uint32_t emitted = 0;
+};
 
-  return std::visit(
-    patterns{
-      [](dxmt::dxbc::BasicBlockReturn) { return true; },
-      [](dxmt::dxbc::BasicBlockUnconditionalBranch uncond) {
-        return CheckGSBBIsPassThrough(uncond.target);
-      },
-      [](auto) { return false; }
-    },
-    bb->target
-  );
+/**
+Whether a move takes an output from the same place of the input vertex with the number of the vertex to emit.
+A layer and a viewport may also come from the first vertex, the one that Direct3D asks for them.
+*/
+static bool
+CheckGSMoveIsPassThrough(
+  const dxmt::dxbc::InstMov &mov, const MTL_GEOMETRY_SHADER_PASS_THROUGH &data, GSPassThroughState &state
+) {
+  using namespace dxmt::dxbc;
+  auto dst = std::get_if<DstOperandOutput>(&mov.dst);
+  auto src = std::get_if<SrcOperandInputICP>(&mov.src);
+  if (!dst || !src || mov._.saturate || src->_.abs || src->_.neg)
+    return false;
+  auto vertex = std::get_if<uint32_t>(&src->cpid);
+  auto reg = std::get_if<uint32_t>(&src->regid);
+  if (!vertex || !reg || *reg != dst->regid || dst->regid >= state.written.size() || state.emitted == 3)
+    return false;
+  const uint8_t from[4] = {src->_.swizzle.x, src->_.swizzle.y, src->_.swizzle.z, src->_.swizzle.w};
+  for (unsigned component = 0; component < 4; component++) {
+    if ((dst->_.mask & (1u << component)) && from[component] != component)
+      return false;
+  }
+  if (*vertex != state.emitted) {
+    bool of_primitive =
+      (dst->regid == data.RenderTargetArrayIndexReg && dst->_.mask == 1u << data.RenderTargetArrayIndexComponent) ||
+      (dst->regid == data.ViewportArrayIndexReg && dst->_.mask == 1u << data.ViewportArrayIndexComponent);
+    if (*vertex != 0 || !of_primitive)
+      return false;
+  }
+  state.written[dst->regid] |= dst->_.mask;
+  return true;
 }
 
 bool CheckGSSignatureIsPassThrough(
   microsoft::CSignatureParser &input, microsoft::CSignatureParser5 &output,
-  MTL_GEOMETRY_SHADER_PASS_THROUGH &data
+  MTL_GEOMETRY_SHADER_PASS_THROUGH &data, std::array<uint8_t, 32> &outputs
 ) {
   using namespace microsoft;
 
-  data.RenderTargetArrayIndexComponent = 255;
+  /* Register 255 stands for "not written". The components are 0 then: with 255 a shader that writes neither
+     would give ~0u, which stands for a shader that is no pass-through. */
+  data.RenderTargetArrayIndexComponent = 0;
   data.RenderTargetArrayIndexReg = 255;
-  data.ViewportArrayIndexComponent = 255;
+  data.ViewportArrayIndexComponent = 0;
   data.ViewportArrayIndexReg = 255;
 
   if (output.NumStreams() > 1) {
@@ -889,45 +912,100 @@ bool CheckGSSignatureIsPassThrough(
   const D3D11_SIGNATURE_PARAMETER *input_parameters, *output_parameters;
   input.GetParameters(&input_parameters);
   output.Signature(0)->GetParameters(&output_parameters);
-  size_t num_input, num_output;
-  num_input = input.GetNumParameters();
-  num_output = output.Signature(0)->GetNumParameters();
-  if (num_output > num_input) {
-    // at least it is a non-trivial shader that generates new data
+  size_t num_input = input.GetNumParameters();
+  size_t num_output = output.Signature(0)->GetNumParameters();
+  /* A shader without a position draws nothing, but the positions of the vertex shader would. */
+  bool has_position = false;
+  for (unsigned i = 0; i < num_output; i++)
+    has_position |= output_parameters[i].SystemValue == D3D10_SB_NAME_POSITION;
+  if (!has_position)
     return false;
+  for (unsigned j = 0; j < num_input; j++) {
+    const D3D11_SIGNATURE_PARAMETER &in = input_parameters[j];
+    bool passed_on = false;
+    for (unsigned i = 0; i < num_output; i++) {
+      const D3D11_SIGNATURE_PARAMETER &out = output_parameters[i];
+      passed_on |= out.Register == in.Register && (out.Mask & in.Mask) && out.SystemValue == in.SystemValue;
+    }
+    /* What the vertex shader gives the rasterizer, such as a clip distance, would act although this shader
+       drops it. */
+    if (in.SystemValue != D3D10_SB_NAME_UNDEFINED && !passed_on)
+      return false;
   }
-  bool has_match_record;
   for (unsigned i = 0; i < num_output; i++) {
-    has_match_record = false;
     const D3D11_SIGNATURE_PARAMETER &out = output_parameters[i];
-    for (unsigned j = 0; j < num_input; j++) {
+    bool has_match_record = false;
+    if (out.Register >= outputs.size())
+      return false;
+    for (unsigned j = 0; j < num_input && !has_match_record; j++) {
       const D3D11_SIGNATURE_PARAMETER &in = input_parameters[j];
-      if (out.Register == in.Register && (out.Mask & in.Mask) == out.Mask) {
-        if (out.SystemValue == D3D10_SB_NAME_RENDER_TARGET_ARRAY_INDEX) {
-          data.RenderTargetArrayIndexReg = out.Register;
-          data.RenderTargetArrayIndexComponent = __builtin_ctz(out.Mask);
-        } else if (out.SystemValue == D3D10_SB_NAME_VIEWPORT_ARRAY_INDEX) {
-          data.ViewportArrayIndexReg = out.Register;
-          data.ViewportArrayIndexComponent = __builtin_ctz(out.Mask);
-        } else {
-          if (out.SemanticIndex != in.SemanticIndex) {
-            return false;
-          }
-          if (strcasecmp(out.SemanticName, in.SemanticName)) {
-            return false;
-          }
-        }
-        has_match_record = true;
-        break;
+      if (out.Register != in.Register || (out.Mask & in.Mask) != out.Mask)
+        continue;
+      if (out.SystemValue == D3D10_SB_NAME_RENDER_TARGET_ARRAY_INDEX) {
+        data.RenderTargetArrayIndexReg = out.Register;
+        data.RenderTargetArrayIndexComponent = __builtin_ctz(out.Mask);
+      } else if (out.SystemValue == D3D10_SB_NAME_VIEWPORT_ARRAY_INDEX) {
+        data.ViewportArrayIndexReg = out.Register;
+        data.ViewportArrayIndexComponent = __builtin_ctz(out.Mask);
+      } else if (
+        out.Mask != in.Mask || out.SemanticIndex != in.SemanticIndex || strcasecmp(out.SemanticName, in.SemanticName)
+      ) {
+        return false;
       }
+      has_match_record = true;
     }
     if (!has_match_record) {
       return false;
     }
+    outputs[out.Register] |= out.Mask;
   }
 
   return true;
 };
+
+/**
+Whether a geometry shader does nothing but pass its triangle on, so that the vertex shader can do its work. Every
+doubt is a no: a no only costs time.
+*/
+bool IsGSPassThrough(
+  const dxmt::dxbc::SM50ShaderInternal &shader, microsoft::CSignatureParser &input,
+  microsoft::CSignatureParser5 &output, MTL_GEOMETRY_SHADER_PASS_THROUGH &data
+) {
+  using namespace dxmt::dxbc;
+  std::array<uint8_t, 32> outputs = {};
+  if (shader.gs_input_primitive != microsoft::D3D10_SB_PRIMITIVE_TRIANGLE ||
+      shader.gs_output_topology != microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP ||
+      shader.gs_instance_count != 1 || shader.gs_max_vertex_output < 3 ||
+      !CheckGSSignatureIsPassThrough(input, output, data, outputs))
+    return false;
+
+  GSPassThroughState state;
+  auto bb = shader.entry();
+  /* Code without a branch has two blocks. The limit ends the walk through a loop without an exit. */
+  for (unsigned count = 0; count < 8; count++) {
+    if (bb->instructions.any(patterns{
+          [](const InstNop &) { return false; },
+          [&](const InstMov &mov) { return !CheckGSMoveIsPassThrough(mov, data, state); },
+          [&](const InstEmit &) {
+            if (state.emitted == 3 || state.written != outputs)
+              return true;
+            state.written = {};
+            state.emitted++;
+            return false;
+          },
+          [&](const InstCut &) { return state.emitted != 3; },
+          [](const auto &) { return true; }
+        }))
+      return false;
+    if (std::holds_alternative<BasicBlockReturn>(bb->target))
+      return state.emitted == 3;
+    auto next = std::get_if<BasicBlockUnconditionalBranch>(&bb->target);
+    if (!next)
+      return false;
+    bb = next->target;
+  }
+  return false;
+}
 
 AIRCONV_API int SM50Initialize(
   const void *pBytecode, size_t BytecodeSize, sm50_shader_t *ppShader,
@@ -1245,8 +1323,7 @@ AIRCONV_API int SM50Initialize(
     if (sm50_shader->shader_type == microsoft::D3D10_SB_GEOMETRY_SHADER) {
       if (binding_cbuffer_mask || binding_sampler_mask || binding_uav_mask || binding_srv_hi_mask ||
           binding_srv_lo_mask ||
-          !(CheckGSBBIsPassThrough(sm50_shader->entry()) &&
-            CheckGSSignatureIsPassThrough(inputParser, outputParser, pRefl->GeometryShader.Data))) {
+          !IsGSPassThrough(*sm50_shader, inputParser, outputParser, pRefl->GeometryShader.Data)) {
         pRefl->GeometryShader.GSPassThrough = ~0u;
       }
       pRefl->GeometryShader.Primitive = sm50_shader->gs_input_primitive;
