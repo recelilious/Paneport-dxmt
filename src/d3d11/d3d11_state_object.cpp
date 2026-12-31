@@ -14,6 +14,8 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Changed for Paneport on 2026-12-31: a depth stencil state writes no plane that the view shows as read-only.
  */
 
 
@@ -490,10 +492,16 @@ public:
                             WMT::DepthStencilState state,
                             WMT::DepthStencilState stencil_disabled,
                             WMT::DepthStencilState depthsteancil_disabled,
+                            const WMTDepthStencilInfo &info,
                             const D3D11_DEPTH_STENCIL_DESC &desc)
       : ManagedDeviceChild<IMTLD3D11DepthStencilState>(device), desc_(desc), d3d10_(this),
         state_default_(state), state_stencil_disabled_(stencil_disabled),
-        state_depthstencil_disabled_(depthsteancil_disabled) {}
+        state_depthstencil_disabled_(depthsteancil_disabled), info_(info) {
+    if (info.depth_write_enabled)
+      written_planes_ |= 1;
+    if (info.front_stencil.enabled && desc.StencilWriteMask)
+      written_planes_ |= 2;
+  }
   ~MTLD3D11DepthStencilState() {};
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
@@ -528,7 +536,10 @@ public:
     *pDesc = desc_;
   }
 
-  virtual WMT::DepthStencilState GetDepthStencilState(uint32_t planar_flags) {
+  virtual WMT::DepthStencilState GetDepthStencilState(uint32_t planar_flags, uint32_t readonly_flags) {
+    if (uint32_t protected_planes = readonly_flags & planar_flags & written_planes_; unlikely(protected_planes))
+      return GetReadOnlyState(planar_flags, protected_planes);
+
     switch (planar_flags) {
     case 0:
       return state_depthstencil_disabled_;
@@ -547,11 +558,39 @@ public:
   }
 
 private:
+  /**
+  Direct3D keeps a plane that the view shows as read-only, although the state writes it. Such states are made when a
+  draw needs them, which only the encoding thread finds out.
+  */
+  WMT::DepthStencilState GetReadOnlyState(uint32_t planar_flags, uint32_t protected_planes) {
+    bool has_stencil = planar_flags & 2;
+    auto &state = states_readonly_[has_stencil ? protected_planes : 0];
+    if (!state) {
+      auto info = info_;
+      if (protected_planes & 1)
+        info.depth_write_enabled = false;
+      if (protected_planes & 2) {
+        info.front_stencil.write_mask = 0;
+        info.back_stencil.write_mask = 0;
+      }
+      if (!has_stencil) {
+        info.front_stencil.enabled = false;
+        info.back_stencil.enabled = false;
+      }
+      state = this->m_parent->GetMTLDevice().newDepthStencilState(info);
+    }
+    return state;
+  }
+
   const D3D11_DEPTH_STENCIL_DESC desc_;
   MTLD3D10DepthStencilState d3d10_;
   WMT::Reference<WMT::DepthStencilState> state_default_;
   WMT::Reference<WMT::DepthStencilState> state_stencil_disabled_;
   WMT::Reference<WMT::DepthStencilState> state_depthstencil_disabled_;
+  const WMTDepthStencilInfo info_;
+  uint32_t written_planes_ = 0;
+  // 0: no depth writes and no stencil plane, else by the planes that are not written
+  WMT::Reference<WMT::DepthStencilState> states_readonly_[4];
 };
 
 template <>
@@ -612,6 +651,7 @@ HRESULT StateObjectCache<D3D11_DEPTH_STENCIL_DESC, IMTLD3D11DepthStencilState>::
     }
   }
 
+  const WMTDepthStencilInfo info_default = info;
   auto state_default = device->GetMTLDevice().newDepthStencilState(info);
 
   if (pDesc->StencilEnable) {
@@ -625,13 +665,13 @@ HRESULT StateObjectCache<D3D11_DEPTH_STENCIL_DESC, IMTLD3D11DepthStencilState>::
       cache.emplace(*pDesc,
                     std::make_unique<MTLD3D11DepthStencilState>(
                         device, state_default, stencil_effective_disabled,
-                        depthstencil_effective_disabled, *pDesc));
+                        depthstencil_effective_disabled, info_default, *pDesc));
     } else {
       // stencil_effective_disabled has no depth either...
       cache.emplace(*pDesc,
                     std::make_unique<MTLD3D11DepthStencilState>(
                         device, state_default, stencil_effective_disabled,
-                        stencil_effective_disabled, *pDesc));
+                        stencil_effective_disabled, info_default, *pDesc));
     }
   } else {
     if (pDesc->DepthEnable) {
@@ -640,11 +680,11 @@ HRESULT StateObjectCache<D3D11_DEPTH_STENCIL_DESC, IMTLD3D11DepthStencilState>::
       auto depth_effective_disabled = device->GetMTLDevice().newDepthStencilState(info);
       cache.emplace(*pDesc, std::make_unique<MTLD3D11DepthStencilState>(
                                 device, state_default, state_default,
-                                depth_effective_disabled, *pDesc));
+                                depth_effective_disabled, info_default, *pDesc));
     } else {
       cache.emplace(*pDesc, std::make_unique<MTLD3D11DepthStencilState>(
                                 device, state_default, state_default,
-                                state_default, *pDesc));
+                                state_default, info_default, *pDesc));
     }
   }
   cache.at(*pDesc)->QueryInterface(IID_PPV_ARGS(ppDepthStencilState));

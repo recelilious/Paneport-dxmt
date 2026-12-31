@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: first data is read by the length of its rows, whatever the pitch says.
 #include "d3d11_private.h"
 #include "com/com_pointer.hpp"
 #include "d3d11_device.hpp"
@@ -60,15 +61,16 @@ TDynamicLinearTexture(
     D3D11_ASSERT(_.ptr() == nullptr);
 
     if (pInitialData) {
-      if (pInitialData->SysMemPitch != bytes_per_row_) {
-        for (unsigned row = 0; row < this->texture_->height(); row++) {
-          memcpy(
-              ptr_add(allocation->mappedMemory, row * bytes_per_row_),
-              ptr_add(pInitialData->pSysMem, row * pInitialData->SysMemPitch),
-              pInitialData->SysMemPitch);
-        }
-      } else {
-        memcpy(allocation->mappedMemory, pInitialData->pSysMem, bytes_per_image);
+      // Only what a row holds is there and has room. The pitch means nothing for one row alone.
+      uint32_t row_length, unused_bpi, unused_len;
+      GetLinearTextureLayout(device, *pDesc, 0, row_length, unused_bpi, unused_len, false);
+      if (this->texture_->height() > 1)
+        row_length = std::min(row_length, pInitialData->SysMemPitch);
+      for (unsigned row = 0; row < this->texture_->height(); row++) {
+        memcpy(
+            ptr_add(allocation->mappedMemory, row * bytes_per_row_),
+            ptr_add(pInitialData->pSysMem, row * pInitialData->SysMemPitch),
+            row_length);
       }
     }
     dynamic_ = new DynamicLinearTexture(this->texture_.ptr(), flags);

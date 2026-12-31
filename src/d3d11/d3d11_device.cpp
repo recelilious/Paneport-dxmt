@@ -1,6 +1,6 @@
 // Changed for Paneport on 2026-12-23: calls that are not supported return to the game instead of ending the process.
 // Changed for Paneport on 2026-12-31: stream output of vertex shader code, also when the stream is rasterized, and the
-// queries of stream output.
+// queries of stream output. EnqueueSetEvent sets the event.
 #include "com/com_guid.hpp"
 #include "d3d11_fence.hpp"
 #include "d3d11_input_layout.hpp"
@@ -1311,7 +1311,11 @@ public:
   }
 
   HRESULT STDMETHODCALLTYPE EnqueueSetEvent(HANDLE hEvent) override {
-    return E_FAIL;
+    if (!hEvent)
+      return E_INVALIDARG;
+
+    d3d11_device_.GetImmediateContextPrivate()->Flush1(D3D11_CONTEXT_TYPE_ALL, hEvent);
+    return S_OK;
   }
 
   void STDMETHODCALLTYPE Trim() override { WARN("DXGIDevice3::Trim: no-op"); };

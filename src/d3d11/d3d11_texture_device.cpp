@@ -15,6 +15,8 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Changed for Paneport on 2026-12-31: a shared texture is made as an ordinary one where the system shares none.
  */
 
 #include "com/com_pointer.hpp"
@@ -409,15 +411,19 @@ HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
     auto allocation = texture->allocate(flags);
 
     mach_port_t mach_port = allocation->machPort;
-    if (!mach_port) {
-      ERR("DeviceTexture: Failed to get mach port for shared texture");
-      return E_FAIL;
-    }
-    SharedResourceData runtimeData;
-    MakeUniqueSharedName(runtimeData.mach_port_name);
-    if (!WMTBootstrapRegister(runtimeData.mach_port_name, mach_port)) {
-      ERR("DeviceTexture: Failed to register mach port for shared texture");
-      return E_FAIL;
+    SharedResourceData runtimeData = {};
+    if (mach_port) {
+      MakeUniqueSharedName(runtimeData.mach_port_name);
+      if (!WMTBootstrapRegister(runtimeData.mach_port_name, mach_port)) {
+        ERR("DeviceTexture: Failed to register mach port for shared texture");
+        return E_FAIL;
+      }
+    } else {
+      // iOS shares no texture. Many programs only ask for it, so this one is made as any other. Its handle names no
+      // port, and only opening it fails.
+      WARN("DeviceTexture: this system shares no textures, another device cannot open this one");
+      flags.clr(TextureAllocationFlag::Shared);
+      allocation = texture->allocate(flags);
     }
     runtimeData.dimension = tag::dimension;
     memcpy(&runtimeData.desc, pDesc, sizeof(typename tag::DESC1));

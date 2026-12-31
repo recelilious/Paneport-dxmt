@@ -18,7 +18,7 @@
  * Changed for Paneport on 2026-12-23: a command list that another one executes finds its queries.
  *
  * Changed for Paneport on 2026-12-31: stream output goes on where it ended and stops at the end of the buffers, and
- * it is counted for DrawAuto and the queries.
+ * it is counted for DrawAuto and the queries. A clear knows its slice of a 3D texture.
  */
 
 #pragma once
@@ -256,6 +256,7 @@ struct ClearEncoderData : EncoderData {
   TextureViewRef attachment;
   unsigned clear_dsv;
   unsigned array_length;
+  unsigned depth_plane; // of a color attachment
   unsigned width;
   unsigned height;
 
@@ -714,7 +715,9 @@ public:
     return encoder_id_++;
   };
 
-  void clearColor(Rc<Texture> &&texture, uint64_t viewId, unsigned arrayLength, WMTClearColor color);
+  void clearColor(
+      Rc<Texture> &&texture, uint64_t viewId, unsigned arrayLength, unsigned depthPlane, WMTClearColor color
+  );
   void clearDepthStencil(
       Rc<Texture> &&texture, uint64_t viewId, unsigned arrayLength, unsigned flag, float depth, uint8_t stencil
   );

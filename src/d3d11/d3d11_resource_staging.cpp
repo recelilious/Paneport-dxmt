@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-23: a subresource that a staging texture does not have is refused.
+// Changed for Paneport on 2026-12-31: first data is read by the length of its rows, whatever the pitch says.
 #include "d3d11_private.h"
 #include "d3d11_enumerable.hpp"
 #include "dxmt_dynamic.hpp"
@@ -145,11 +146,16 @@ HRESULT CreateStagingTextureInternal(MTLD3D11Device *pDevice,
       auto mapped = buffer->mappedImmediateMemory();
       auto bpi_read = is_3d_tex ? pInitialData[sub.SubresourceId].SysMemSlicePitch : 0;
       auto bpr_read = is_1d_tex ? 0 : pInitialData[sub.SubresourceId].SysMemPitch;
+      // Only what a row holds is there. The pitch means nothing for one row alone.
+      uint32_t row_length, unused_bpi, unused_len;
+      GetLinearTextureLayout(pDevice, finalDesc, sub.MipLevel, row_length, unused_bpi, unused_len, false);
+      if (bpi > bpr)
+        row_length = std::min(row_length, bpr_read);
       for (auto image = 0u; image < d; image++) {
         for (auto row = 0u; row < (bpi / bpr); row++) {
           auto dst_data = ptr_add(mapped, image * bpi + row * bpr);
           auto src_data = ptr_add(pInitialData[sub.SubresourceId].pSysMem, image * bpi_read + row * bpr_read);
-          memcpy(dst_data, src_data, std::min(bpr, bpr_read));
+          memcpy(dst_data, src_data, row_length);
         }
       }
     }

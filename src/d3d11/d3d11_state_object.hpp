@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: a depth stencil state writes no plane that the view shows as read-only.
 #pragma once
 
 #include "com/com_guid.hpp"
@@ -19,7 +20,7 @@ DEFINE_COM_INTERFACE("03629ed8-bcdd-4582-8997-3817209a34f4",
 DEFINE_COM_INTERFACE("b01aaffa-b4d3-478a-91be-6195f215aaba",
                      IMTLD3D11DepthStencilState)
     : public ID3D11DepthStencilState {
-  virtual WMT::DepthStencilState GetDepthStencilState(uint32_t planar_flags) = 0;
+  virtual WMT::DepthStencilState GetDepthStencilState(uint32_t planar_flags, uint32_t readonly_flags) = 0;
   virtual bool IsEnabled() = 0;
 };
 

@@ -27,7 +27,11 @@
  *
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
  * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
- * target. DrawAuto draws what it wrote.
+ * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw without a vertex shader is
+ * left out. A pipeline that reads the indices itself is made for their format, and the table of vertex buffers for the
+ * layout. Constant buffers that are set without a range start at 0 again. A clear of one slice of a 3D texture
+ * clears that slice. A read-only depth stencil view is not written. A depth buffer of a typed format is not updated, as
+ * before.
  */
 
 #include "Metal.hpp"
@@ -542,6 +546,10 @@ public:
 
     if (DstFormat.PixelFormat == WMTPixelFormatInvalid || DstFormat.BytesPerTexel == 0)
       return;
+    // Direct3D updates no depth buffer, and Metal cannot copy both planes at once
+    if ((DstFormat.Flag & (MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL | MTL_DXGI_FORMAT_TYPELESS)) ==
+        MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL)
+      return;
 
     switch (Dst_.Dimension) {
     default: {
@@ -723,6 +731,10 @@ public:
   ClearRenderTargetView(ID3D11RenderTargetView *pRenderTargetView, const FLOAT ColorRGBA[4]) override {
     std::lock_guard<mutex_t> lock(mutex);
 
+    // Direct3D ignores a clear without a view
+    if (!pRenderTargetView)
+      return;
+
     ClearRenderTargetView(static_cast<D3D11RenderTargetView *>(pRenderTargetView), ColorRGBA);
   }
 
@@ -730,6 +742,9 @@ public:
   STDMETHODCALLTYPE
   ClearUnorderedAccessViewUint(ID3D11UnorderedAccessView *pUnorderedAccessView, const UINT Values[4]) override {
     std::lock_guard<mutex_t> lock(mutex);
+
+    if (!pUnorderedAccessView)
+      return;
 
     ClearUnorderedAccessViewUint(static_cast<D3D11UnorderedAccessView *>(pUnorderedAccessView), Values);
   }
@@ -801,6 +816,9 @@ public:
   ClearUnorderedAccessViewFloat(ID3D11UnorderedAccessView *pUnorderedAccessView, const FLOAT Values[4]) override {
     std::lock_guard<mutex_t> lock(mutex);
 
+    if (!pUnorderedAccessView)
+      return;
+
     ClearUnorderedAccessViewFloat(static_cast<D3D11UnorderedAccessView *>(pUnorderedAccessView), Values);
   }
 
@@ -857,6 +875,9 @@ public:
   ClearDepthStencilView(ID3D11DepthStencilView *pDepthStencilView, UINT ClearFlags, FLOAT Depth, UINT8 Stencil)
       override {
     std::lock_guard<mutex_t> lock(mutex);
+
+    if (!pDepthStencilView)
+      return;
 
     ClearDepthStencilView(static_cast<D3D11DepthStencilView*>(pDepthStencilView), ClearFlags, Depth, Stencil);
   }
@@ -3401,7 +3422,8 @@ public:
       return;
 
     auto &VertexBuffers = state_.InputAssembler.VertexBuffers;
-    if (!VertexBuffers.any_dirty_masked((uint64_t)slot_mask))
+    // The table has an entry for each slot of the layout and none for the others, so it fits no other set of slots
+    if (slot_mask == vertex_buffer_table_slots_ && !VertexBuffers.any_dirty_masked((uint64_t)slot_mask))
       return;
 
     uint32_t num_slots = __builtin_popcount(slot_mask);
@@ -3418,6 +3440,7 @@ public:
     }
 
     VertexBuffers.clear_dirty_mask(slot_mask);
+    vertex_buffer_table_slots_ = slot_mask;
   }
 
   /**
@@ -3520,32 +3543,29 @@ public:
     for (unsigned slot = StartSlot; slot < StartSlot + NumBuffers; slot++) {
       auto pConstantBuffer = ppConstantBuffers[slot - StartSlot];
       if (pConstantBuffer) {
+        // The call without a range binds the buffer from its start, whatever range the slot had before
+        UINT first_constant = pFirstConstant ? pFirstConstant[slot - StartSlot] : 0;
+        UINT num_constants =
+            pNumConstants ? pNumConstants[slot - StartSlot] : D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT;
         bool replaced = false;
         auto &entry = ShaderStage.ConstantBuffers.bind(slot, {pConstantBuffer}, replaced);
         if (!replaced) {
-          if (pFirstConstant &&
-              pFirstConstant[slot - StartSlot] != entry.FirstConstant) {
+          if (first_constant != entry.FirstConstant) {
             ShaderStage.ConstantBuffers.set_dirty(slot);
-            entry.FirstConstant = pFirstConstant[slot - StartSlot];
+            entry.FirstConstant = first_constant;
             EmitST([=, offset = entry.FirstConstant
                                 << 4](ArgumentEncodingContext &enc) mutable {
               enc.bindConstantBufferOffset<Stage>(slot, offset);
             });
           }
-          if (pNumConstants && pNumConstants[slot - StartSlot] != entry.NumConstants) {
+          if (num_constants != entry.NumConstants) {
             ShaderStage.ConstantBuffers.set_dirty(slot);
-            entry.NumConstants = pNumConstants[slot - StartSlot];
+            entry.NumConstants = num_constants;
           }
           continue;
         }
-        entry.FirstConstant = pFirstConstant ? pFirstConstant[slot - StartSlot] : 0;
-        if (pNumConstants) {
-          entry.NumConstants = pNumConstants[slot - StartSlot];
-        } else {
-          D3D11_BUFFER_DESC desc;
-          pConstantBuffer->GetDesc(&desc);
-          entry.NumConstants = desc.ByteWidth >> 4;
-        }
+        entry.FirstConstant = first_constant;
+        entry.NumConstants = num_constants;
         entry.Buffer = GetResourceCommon(pConstantBuffer);
         EmitST([=, buffer = entry.Buffer->buffer(), offset = entry.FirstConstant << 4](ArgumentEncodingContext &enc
              ) mutable { enc.bindConstantBuffer<Stage>(slot, offset, forward_rc(buffer)); });
@@ -4538,8 +4558,9 @@ public:
     auto &props = pRenderTargetView->description();
 
     EmitOP([texture = pRenderTargetView->texture(), view = pRenderTargetView->viewId(),
-          clear_color = std::move(clear_color), array_length = props.RenderTargetArrayLength](ArgumentEncodingContext &enc) mutable {
-      enc.clearColor(forward_rc(texture), view, array_length, clear_color);
+          clear_color = std::move(clear_color), array_length = props.RenderTargetArrayLength,
+          depth_plane = props.DepthPlane](ArgumentEncodingContext &enc) mutable {
+      enc.clearColor(forward_rc(texture), view, array_length, depth_plane, clear_color);
     });
   }
 
@@ -4779,6 +4800,17 @@ public:
   };
 
   template <bool IndexedDraw>
+  SM50_INDEX_BUFFER_FORMAT
+  GetIndexBufferFormat() {
+    if constexpr (IndexedDraw) {
+      return state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? SM50_INDEX_BUFFER_FORMAT_UINT32
+                                                                             : SM50_INDEX_BUFFER_FORMAT_UINT16;
+    } else {
+      return SM50_INDEX_BUFFER_FORMAT_NONE;
+    }
+  }
+
+  template <bool IndexedDraw>
   void
   InitializeGraphicsPipelineDesc(MTL_GRAPHICS_PIPELINE_DESC &Desc) {
     // TODO: reduce branching
@@ -4830,20 +4862,17 @@ public:
     } else {
       Desc.GSStripTopology = false;
     }
-    if constexpr (IndexedDraw) {
-      Desc.IndexBufferFormat = state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT
-                                   ? SM50_INDEX_BUFFER_FORMAT_UINT32
-                                   : SM50_INDEX_BUFFER_FORMAT_UINT16;
-    } else {
-      Desc.IndexBufferFormat = SM50_INDEX_BUFFER_FORMAT_NONE;
-    }
+    Desc.IndexBufferFormat = GetIndexBufferFormat<IndexedDraw>();
     Desc.SampleCount = state_.OutputMerger.SampleCount;
   }
 
   template <bool IndexedDraw>
   DrawCallStatus
   FinalizeTessellationRenderPipeline() {
-    if (cmdbuf_state == CommandBufferState::TessellationRenderPipelineReady)
+    // The shader of such a pipeline reads the indices itself, so it fits only the draws with their format
+    auto index_buffer_format = GetIndexBufferFormat<IndexedDraw>();
+    if (cmdbuf_state == CommandBufferState::TessellationRenderPipelineReady &&
+        mesh_pipeline_index_format_ == index_buffer_format)
       return DrawCallStatus::Tessellation;
     auto HS = GetManagedShader<PipelineStage::Hull>();
     if (!HS) {
@@ -4902,6 +4931,7 @@ public:
     });
 
     cmdbuf_state = CommandBufferState::TessellationRenderPipelineReady;
+    mesh_pipeline_index_format_ = index_buffer_format;
 
     if (previous_render_pipeline_state != CommandBufferState::TessellationRenderPipelineReady) {
       state_.InputAssembler.VertexBuffers.set_dirty();
@@ -4923,7 +4953,10 @@ public:
   template <bool IndexedDraw>
   DrawCallStatus
   FinalizeGeometryRenderPipeline() {
-    if (cmdbuf_state == CommandBufferState::GeometryRenderPipelineReady)
+    // See FinalizeTessellationRenderPipeline()
+    auto index_buffer_format = GetIndexBufferFormat<IndexedDraw>();
+    if (cmdbuf_state == CommandBufferState::GeometryRenderPipelineReady &&
+        mesh_pipeline_index_format_ == index_buffer_format)
       return DrawCallStatus::Geometry;
     if (!SwitchToRenderEncoder()) {
       return DrawCallStatus::Invalid;
@@ -4947,6 +4980,7 @@ public:
     });
 
     cmdbuf_state = CommandBufferState::GeometryRenderPipelineReady;
+    mesh_pipeline_index_format_ = index_buffer_format;
 
     if (previous_render_pipeline_state != CommandBufferState::GeometryRenderPipelineReady) {
       state_.InputAssembler.VertexBuffers.set_dirty();
@@ -5018,6 +5052,10 @@ public:
   DrawCallStatus
   PreDraw() {
     DrawCallStatus status;
+    if (unlikely(!state_.ShaderStages[PipelineStage::Vertex].Shader)) {
+      ERR_ONCE("A draw without a vertex shader is left out");
+      return DrawCallStatus::Invalid;
+    }
     if constexpr (IndexedDraw) {
       if (!state_.InputAssembler.IndexBuffer)
         return DrawCallStatus::Invalid;
@@ -5033,7 +5071,7 @@ public:
         auto encoder = enc.currentRenderEncoder();
         auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setdsso>();
         cmd.type = WMTRenderCommandSetDSSO;
-        cmd.dsso = state->GetDepthStencilState(encoder->dsv_planar_flags);
+        cmd.dsso = state->GetDepthStencilState(encoder->dsv_planar_flags, encoder->dsv_readonly_flags);
         cmd.stencil_ref = stencil_ref;
       });
     }
@@ -5317,6 +5355,9 @@ protected:
   MTLD3D11Device *device;
   CommandBufferState cmdbuf_state = CommandBufferState::Idle;
   CommandBufferState previous_render_pipeline_state = CommandBufferState::Idle;
+  // of the ready pipeline with a geometry shader or tessellation
+  SM50_INDEX_BUFFER_FORMAT mesh_pipeline_index_format_ = SM50_INDEX_BUFFER_FORMAT_NONE;
+  uint32_t vertex_buffer_table_slots_ = 0; // of the table of vertex buffers that was encoded last
   bool stream_output_only_pass_ = false; // the current pass has no attachment and no UAV
   ContextInternalState &ctx_state;
   ContextInternalState::device_mutex_t &mutex;

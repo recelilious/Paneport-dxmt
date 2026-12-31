@@ -1,6 +1,7 @@
 // Changed for Paneport on 2026-12-23: Map refuses a default resource instead of ending the process, and the lists that a
 // command list holds take part in its execution.
-// Changed for Paneport on 2026-12-31: the queries of stream output.
+// Changed for Paneport on 2026-12-31: the queries of stream output, and a Map that must not wait sends what it needs.
+// Changed for Paneport on 2026-12-31: Flush1 sets its event itself when the device has no work on the way.
 #include "config/config.hpp"
 #include "d3d11_context_state.hpp"
 #include "d3d11_fence.hpp"
@@ -279,6 +280,10 @@ public:
           return S_OK;
         }
         if (MapFlags & D3D11_MAP_FLAG_DO_NOT_WAIT) {
+          // A game may repeat only this call, so the commands that it waits for must be on their way. The others stay:
+          // most games look once a frame at the copy of an earlier one.
+          if (coherent_seq_id + uint64_t(result) >= current_seq_id)
+            Flush();
           return DXGI_ERROR_WAS_STILL_DRAWING;
         }
         // even it's in a while loop
@@ -526,10 +531,15 @@ public:
       Commit();
     }
     if (hEvent) {
-      auto shared_event_listener = cmd_queue.GetSharedEventListener();
-      MTLSharedEvent_setWin32EventAtValue(
-          cmd_queue.event, shared_event_listener, hEvent, cmd_queue.GetCurrentEventSeqId()
-      );
+      const uint64_t seq_id = cmd_queue.GetCurrentEventSeqId();
+      // With all work done there is nothing to wait for, as on a new device. It is not known
+      // whether Metal calls a listener for a value that the event has already.
+      if (cmd_queue.SignaledEventSeqId() >= seq_id) {
+        SetEvent(hEvent);
+      } else {
+        auto shared_event_listener = cmd_queue.GetSharedEventListener();
+        MTLSharedEvent_setWin32EventAtValue(cmd_queue.event, shared_event_listener, hEvent, seq_id);
+      }
     }
   }
 
