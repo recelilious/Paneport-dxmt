@@ -1,4 +1,5 @@
-// Changed for Paneport on 2026-12-31: the first data of a 1D texture is read without its pitch.
+// Changed for Paneport on 2026-12-31: the first data of a 1D texture, and of a level of a 2D one that
+// has a single row of texels or blocks, is read without its pitch.
 #include "d3d11_texture.hpp"
 #include "d3d11_resource.hpp"
 
@@ -33,18 +34,20 @@ void InitializeTextureData(MTLD3D11Device *pDevice, WMT::Texture target,
   uint32_t width = Desc.Width;
   uint32_t height = Desc.Height;
   for (uint32_t level = 0; level < Desc.MipLevels; level++) {
-    uint32_t bytes_per_row = 0, _, __;
-    GetLinearTextureLayout(pDevice, Desc, level, bytes_per_row, _, __, false);
+    uint32_t bytes_per_row = 0, bytes_per_image = 0, _;
+    GetLinearTextureLayout(pDevice, Desc, level, bytes_per_row, bytes_per_image, _, false);
+    // The pitch says where the next row is. For one row alone it means nothing and may be anything.
+    const bool one_row = bytes_per_row != 0 && bytes_per_image == bytes_per_row;
     for (uint32_t slice = 0; slice < Desc.ArraySize; slice++) {
       auto idx = D3D11CalcSubresource(level, slice, Desc.MipLevels);
-      if (subresources[idx].SysMemPitch < bytes_per_row) {
-        WARN("RowPitch provided ", subresources[idx].SysMemPitch,
-             ", expect at least ", bytes_per_row);
+      const uint32_t pitch = one_row ? bytes_per_row : subresources[idx].SysMemPitch;
+      if (pitch < bytes_per_row) {
+        WARN("RowPitch provided ", pitch, ", expect at least ", bytes_per_row);
       }
       target.replaceRegion(
           {0, 0, 0}, {width, height, 1}, level, slice,
           subresources[idx].pSysMem,
-          std::max(subresources[idx].SysMemPitch, bytes_per_row), 0);
+          std::max(pitch, bytes_per_row), 0);
     }
     width = std::max(1u, width >> 1);
     height = std::max(1u, height >> 1);
