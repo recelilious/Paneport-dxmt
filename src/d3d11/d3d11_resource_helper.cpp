@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: a texture of signed whole numbers can be cleared through an unsigned view.
 #include "d3d11_device.hpp"
 #include "d3d11_private.h"
 #include "dxmt_format.hpp"
@@ -368,6 +369,13 @@ CreateMTLTextureDescriptorInternal(
 
   if (metal_format.Flag & MTL_DXGI_FORMAT_TYPELESS) {
     // well this is necessary for passing validation layer
+    metal_usage |= WMTTextureUsagePixelFormatView;
+  }
+
+  // ClearUnorderedAccessViewUint writes signed numbers through an unsigned view. The other formats go without this flag,
+  // because it can cost them the compression of the GPU.
+  if ((BindFlags & D3D11_BIND_UNORDERED_ACCESS) && IsIntegerFormat(metal_format.PixelFormat) &&
+      MTLGetUnsignedIntegerFormat(metal_format.PixelFormat) != metal_format.PixelFormat) {
     metal_usage |= WMTTextureUsagePixelFormatView;
   }
 

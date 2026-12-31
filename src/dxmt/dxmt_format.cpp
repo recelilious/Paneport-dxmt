@@ -1,7 +1,10 @@
+// Changed for Paneport on 2026-12-31: the colors that a format stores as given bits.
 #include "ftl.hpp"
 #include "dxmt_format.hpp"
 #include "util_error.hpp"
 #include "dxgi.h"
+#include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -1301,6 +1304,88 @@ MTLGetUnsignedIntegerFormat(WMTPixelFormat format) {
   };
   return WMTPixelFormatInvalid;
 };
+
+static float
+ColorFromUnorm(uint32_t bits, uint32_t width) {
+  uint32_t max = (1u << width) - 1;
+  return float(bits & max) / float(max);
+}
+
+static float
+ColorFromSnorm(uint32_t bits, uint32_t width) {
+  int32_t value = int32_t(bits << (32 - width)) >> (32 - width);
+  return std::max(float(value) / float((1 << (width - 1)) - 1), -1.0f);
+}
+
+static float
+ColorFromHalf(uint32_t bits) {
+  uint32_t exponent = (bits >> 10) & 0x1f, fraction = bits & 0x3ff;
+  float value;
+  if (exponent == 0x1f)
+    value = fraction ? NAN : INFINITY;
+  else if (exponent)
+    value = std::ldexp(float(fraction | 0x400), int(exponent) - 25);
+  else
+    value = std::ldexp(float(fraction), -24);
+  return bits & 0x8000 ? -value : value;
+}
+
+bool
+MTLGetColorFromBits(WMTPixelFormat format, const std::array<uint32_t, 4> &bits, std::array<float, 4> &color) {
+  switch (format) {
+  case WMTPixelFormatA8Unorm:
+  case WMTPixelFormatR8Unorm:
+  case WMTPixelFormatRG8Unorm:
+  case WMTPixelFormatRGBA8Unorm:
+  case WMTPixelFormatBGRA8Unorm:
+  case WMTPixelFormatBGRX8Unorm:
+    for (unsigned i = 0; i < 4; i++)
+      color[i] = ColorFromUnorm(bits[i], 8);
+    return true;
+  case WMTPixelFormatR8Snorm:
+  case WMTPixelFormatRG8Snorm:
+  case WMTPixelFormatRGBA8Snorm:
+    for (unsigned i = 0; i < 4; i++)
+      color[i] = ColorFromSnorm(bits[i], 8);
+    return true;
+  case WMTPixelFormatR16Unorm:
+  case WMTPixelFormatRG16Unorm:
+  case WMTPixelFormatRGBA16Unorm:
+    for (unsigned i = 0; i < 4; i++)
+      color[i] = ColorFromUnorm(bits[i], 16);
+    return true;
+  case WMTPixelFormatR16Snorm:
+  case WMTPixelFormatRG16Snorm:
+  case WMTPixelFormatRGBA16Snorm:
+    for (unsigned i = 0; i < 4; i++)
+      color[i] = ColorFromSnorm(bits[i], 16);
+    return true;
+  case WMTPixelFormatRGB10A2Unorm:
+    for (unsigned i = 0; i < 4; i++)
+      color[i] = ColorFromUnorm(bits[i], i < 3 ? 10 : 2);
+    return true;
+  case WMTPixelFormatR16Float:
+  case WMTPixelFormatRG16Float:
+  case WMTPixelFormatRGBA16Float:
+    for (unsigned i = 0; i < 4; i++)
+      color[i] = ColorFromHalf(bits[i]);
+    return true;
+  case WMTPixelFormatRG11B10Float:
+    // halves without a sign and with a shorter fraction
+    color = {
+        ColorFromHalf((bits[0] & 0x7ff) << 4), ColorFromHalf((bits[1] & 0x7ff) << 4),
+        ColorFromHalf((bits[2] & 0x3ff) << 5), 1.0f
+    };
+    return true;
+  case WMTPixelFormatR32Float:
+  case WMTPixelFormatRG32Float:
+  case WMTPixelFormatRGBA32Float:
+    color = std::bit_cast<std::array<float, 4>>(bits);
+    return true;
+  default:
+    return false;
+  }
+}
 
 bool
 IsUnorm8RenderTargetFormat(WMTPixelFormat format) {

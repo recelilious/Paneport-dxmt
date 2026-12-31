@@ -27,7 +27,8 @@
  *
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
  * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
- * target. DrawAuto draws what it wrote.
+ * target. DrawAuto draws what it wrote. ClearUnorderedAccessViewUint writes the bits of formats that are not whole
+ * numbers as the color that they stand for.
  */
 
 #include "Metal.hpp"
@@ -741,9 +742,17 @@ public:
     SwitchToComputeEncoder();
     D3D11_UNORDERED_ACCESS_VIEW_DESC desc;
     pUAV->GetDesc(&desc);
+    auto value = std::array<uint32_t, 4>({Values[0], Values[1], Values[2], Values[3]});
+    // A texture is written in its own format: a view of another one needs a flag that can cost the GPU's compression.
+    std::array<float, 4> color = {};
+    MTL_DXGI_FORMAT_DESC format_desc = {};
+    MTLQueryDXGIFormat(device->GetMTLDevice(), desc.Format, format_desc);
+    bool is_color = MTLGetColorFromBits(format_desc.PixelFormat, value, color);
+    auto uint_format = MTLGetUnsignedIntegerFormat(format_desc.PixelFormat);
     if (desc.ViewDimension == D3D11_UAV_DIMENSION_BUFFER)
-      EmitOP([=, buffer = pUAV->buffer(), viewId = pUAV->viewId(), slice = pUAV->bufferSlice(),
-            value = std::array<uint32_t, 4>({Values[0], Values[1], Values[2], Values[3]}),
+      EmitOP([=, buffer = pUAV->buffer(), slice = pUAV->bufferSlice(),
+            viewId = is_color || !uint_format ? BufferViewKey(pUAV->viewId())
+                                              : pUAV->buffer()->createView({.format = uint_format}),
             is_raw = desc.Buffer.Flags & D3D11_BUFFER_UAV_FLAG_RAW,
             format = desc.Format](ArgumentEncodingContext &enc) {
         if (is_raw) {
@@ -755,41 +764,38 @@ public:
             enc.emulated_cmd.ClearBufferUint(buffer_alloc->buffer(), slice.byteOffset + offset, slice.byteLength >> 2, value);
           } else {
             auto [view, element_offset] = enc.access(buffer, viewId, ResourceAccess::Write);
-            enc.emulated_cmd.ClearTextureBufferUint(view.texture, slice.firstElement + element_offset, slice.elementCount, value);
+            if (is_color)
+              enc.emulated_cmd.ClearTextureBufferFloat(view.texture, slice.firstElement + element_offset, slice.elementCount, color);
+            else
+              enc.emulated_cmd.ClearTextureBufferUint(view.texture, slice.firstElement + element_offset, slice.elementCount, value);
           }
         }
       });
     else
       EmitOP([=, texture = pUAV->texture(), viewId = pUAV->viewId(),
-            value = std::array<uint32_t, 4>({Values[0], Values[1], Values[2], Values[3]}),
-            dimension = desc.ViewDimension](ArgumentEncodingContext &enc) mutable {
-        auto view_format = texture->pixelFormat(viewId);
-        auto uint_format = MTLGetUnsignedIntegerFormat((WMTPixelFormat)view_format);
-        /* RG11B10Float is a special case */
-        if (view_format == WMTPixelFormatRG11B10Float) {
-          uint_format = WMTPixelFormatR32Uint;
-          value[0] = ((value[0] & 0x7FF) << 0) | ((value[1] & 0x7FF) << 11) | ((value[2] & 0x3FF) << 22);
-        }
-
-        if (uint_format == WMTPixelFormatInvalid) {
-          WARN("ClearUnorderedAccessViewUint: unhandled format ", view_format);
+            dimension = desc.ViewDimension](ArgumentEncodingContext &enc) {
+        if (!is_color && uint_format == WMTPixelFormatInvalid) {
+          WARN("ClearUnorderedAccessViewUint: unhandled format ", texture->pixelFormat(viewId));
           return;
         }
-        auto viewChecked = texture->checkViewUseFormat(viewId, uint_format);
+        auto viewChecked = is_color ? TextureViewKey(viewId) : texture->checkViewUseFormat(viewId, uint_format);
         WMT::Texture texture_handle = enc.access(texture, viewChecked, ResourceAccess::Write).texture;
         switch (dimension) {
         default:
           break;
         case D3D11_UAV_DIMENSION_TEXTURE1D:
         case D3D11_UAV_DIMENSION_TEXTURE2D:
-          enc.emulated_cmd.ClearTexture2DUint(texture_handle, value);
+          is_color ? enc.emulated_cmd.ClearTexture2DFloat(texture_handle, color)
+                   : enc.emulated_cmd.ClearTexture2DUint(texture_handle, value);
           break;
         case D3D11_UAV_DIMENSION_TEXTURE1DARRAY:
         case D3D11_UAV_DIMENSION_TEXTURE2DARRAY:
-          enc.emulated_cmd.ClearTexture2DArrayUint(texture_handle, value);
+          is_color ? enc.emulated_cmd.ClearTexture2DArrayFloat(texture_handle, color)
+                   : enc.emulated_cmd.ClearTexture2DArrayUint(texture_handle, value);
           break;
         case D3D11_UAV_DIMENSION_TEXTURE3D:
-          enc.emulated_cmd.ClearTexture3DUint(texture_handle, value);
+          is_color ? enc.emulated_cmd.ClearTexture3DFloat(texture_handle, color)
+                   : enc.emulated_cmd.ClearTexture3DUint(texture_handle, value);
           break;
         }
       });
