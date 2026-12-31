@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-31: strides of a stream output declaration as Direct3D takes and refuses them.
 // A shader without a position rasterizes no stream.
+// Changed for Paneport on 2027-01-01: the threads that compile end before what they compile.
 #include "d3d11_pipeline_cache.hpp"
 #include "airconv_public.h"
 #include "d3d11_device.hpp"
@@ -192,8 +193,6 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
 
   ShaderCache& scache_;
 
-  task_scheduler<ThreadpoolWork *> scheduler_;
-
   MTLD3D11Device *device;
   StateObjectCache<D3D11_BLEND_DESC1, IMTLD3D11BlendState> blend_states;
 
@@ -218,6 +217,9 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
 
   std::unordered_map<ManagedShader, std::unique_ptr<MTLCompiledComputePipeline>> pipelines_cs_;
   dxmt::mutex mutex_cs_;
+
+  // The last member, so that its threads end before the shaders and pipelines go that they work on.
+  task_scheduler<ThreadpoolWork *> scheduler_;
 
   CachedSM50Shader *CreateShader(const void *pBytecode,
                                  uint32_t BytecodeLength) {

@@ -1,3 +1,4 @@
+// Changed for Paneport on 2027-01-01: a worker that is about to wait does not miss the end.
 #pragma once
 
 #include "thread.hpp"
@@ -56,7 +57,10 @@ template <typename Task> task_scheduler<Task>::task_scheduler() {
 }
 
 template <typename Task> task_scheduler<Task>::~task_scheduler() {
-  destroyed.store(true);
+  {
+    std::lock_guard<dxmt::mutex> lock(worker_mutex_);
+    destroyed.store(true);
+  }
   worker_cond_.notify_all();
 
   for (auto &worker : workers_) {

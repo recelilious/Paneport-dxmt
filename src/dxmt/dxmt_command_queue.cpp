@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-24: the finish thread logs how long the GPU worked.
+// Changed for Paneport on 2027-01-01: the encode thread can be ended before the device's own parts.
 /*
  * Copyright 2026 Feifan He for CodeWeavers
  * Copyright 2026 Marc-Aurel Zent for CodeWeavers
@@ -82,7 +83,8 @@ CommandQueue::~CommandQueue() {
   ready_for_commit++;
   ready_for_commit.notify_one();
   SharedEventListener_destroy(shared_event_listener);
-  encodeThread.join();
+  if (encodeThread.joinable())
+    encodeThread.join();
   finishThread.join();
   for (unsigned i = 0; i < kCommandChunkCount; i++) {
     auto &chunk = chunks[i];
@@ -90,6 +92,17 @@ CommandQueue::~CommandQueue() {
   };
   event_listener_thread.join();
   TRACE("Destructed command queue");
+}
+
+void
+CommandQueue::FinishEncoding() {
+  auto end = ready_for_encode.load();
+  encode_end.store(end);
+  ready_for_encode.store(end + 1);
+  ready_for_encode.notify_one();
+  // Joining also returns when the end of the process has ended the thread, which no fence would.
+  encodeThread.join();
+  ready_for_encode.store(end);
 }
 
 void
@@ -174,7 +187,7 @@ CommandQueue::EncodingThread() {
   uint64_t internal_seq = 1;
   while (!stopped.load()) {
     ready_for_encode.wait(internal_seq, std::memory_order_acquire);
-    if (stopped.load())
+    if (stopped.load() || internal_seq == encode_end.load())
       break;
     // perform...
     auto &chunk = chunks[internal_seq % kCommandChunkCount];
