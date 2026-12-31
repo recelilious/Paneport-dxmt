@@ -27,8 +27,9 @@
  *
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
  * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
- * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw without a vertex shader is left out.
- * A pipeline that reads the indices itself is made for their format, and the table of vertex buffers for the layout.
+ * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw without a vertex shader is
+ * left out. A pipeline that reads the indices itself is made for their format, and the table of vertex buffers for the
+ * layout. Constant buffers that are set without a range start at 0 again.
  */
 
 #include "Metal.hpp"
@@ -3536,32 +3537,29 @@ public:
     for (unsigned slot = StartSlot; slot < StartSlot + NumBuffers; slot++) {
       auto pConstantBuffer = ppConstantBuffers[slot - StartSlot];
       if (pConstantBuffer) {
+        // The call without a range binds the buffer from its start, whatever range the slot had before
+        UINT first_constant = pFirstConstant ? pFirstConstant[slot - StartSlot] : 0;
+        UINT num_constants =
+            pNumConstants ? pNumConstants[slot - StartSlot] : D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT;
         bool replaced = false;
         auto &entry = ShaderStage.ConstantBuffers.bind(slot, {pConstantBuffer}, replaced);
         if (!replaced) {
-          if (pFirstConstant &&
-              pFirstConstant[slot - StartSlot] != entry.FirstConstant) {
+          if (first_constant != entry.FirstConstant) {
             ShaderStage.ConstantBuffers.set_dirty(slot);
-            entry.FirstConstant = pFirstConstant[slot - StartSlot];
+            entry.FirstConstant = first_constant;
             EmitST([=, offset = entry.FirstConstant
                                 << 4](ArgumentEncodingContext &enc) mutable {
               enc.bindConstantBufferOffset<Stage>(slot, offset);
             });
           }
-          if (pNumConstants && pNumConstants[slot - StartSlot] != entry.NumConstants) {
+          if (num_constants != entry.NumConstants) {
             ShaderStage.ConstantBuffers.set_dirty(slot);
-            entry.NumConstants = pNumConstants[slot - StartSlot];
+            entry.NumConstants = num_constants;
           }
           continue;
         }
-        entry.FirstConstant = pFirstConstant ? pFirstConstant[slot - StartSlot] : 0;
-        if (pNumConstants) {
-          entry.NumConstants = pNumConstants[slot - StartSlot];
-        } else {
-          D3D11_BUFFER_DESC desc;
-          pConstantBuffer->GetDesc(&desc);
-          entry.NumConstants = desc.ByteWidth >> 4;
-        }
+        entry.FirstConstant = first_constant;
+        entry.NumConstants = num_constants;
         entry.Buffer = GetResourceCommon(pConstantBuffer);
         EmitST([=, buffer = entry.Buffer->buffer(), offset = entry.FirstConstant << 4](ArgumentEncodingContext &enc
              ) mutable { enc.bindConstantBuffer<Stage>(slot, offset, forward_rc(buffer)); });
