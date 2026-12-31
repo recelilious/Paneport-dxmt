@@ -17,6 +17,9 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-23: a clear of a 3D texture writes each slice once (upstream's fix).
+ *
+ * Changed for Paneport on 2026-12-31: an indirect patch draw without a whole patch is left out, and the groups of
+ * an indirect draw are counted in 64 bits.
  */
 
 #include <metal_common>
@@ -406,8 +409,9 @@ struct DXMTTSDispatchMarshal {
 
     uint patch_count_per_instance = task.draw_arguments.x / (uint)task.control_point_count;
     uint x = (patch_count_per_instance - 1) / task.patch_per_group + 1;
-    if ((task.draw_arguments.x * task.draw_arguments.y) == 0 ||
-        x * task.draw_arguments.y > task.max_object_threadgroups) {
+    // x means nothing without a whole patch: it comes from the division of -1
+    if (patch_count_per_instance == 0 || task.draw_arguments.y == 0 ||
+        ulong(x) * task.draw_arguments.y > task.max_object_threadgroups) {
       output.x = 0;
       output.y = 0;
       output.z = 0;
@@ -441,8 +445,9 @@ struct DXMTGSDispatchMarshal {
     device DXMTDispatchArguments& output = task.dispatch_arguments_out;
 
     uint x = (task.draw_arguments.x - 1) / task.vertex_count_per_warp + 1;
-    if ((task.draw_arguments.x * task.draw_arguments.y) == 0 ||
-        x * task.draw_arguments.y > task.max_object_threadgroups) {
+    // the product is taken in 64 bits: in 32 bits a huge draw can pass the limit
+    if (task.draw_arguments.x == 0 || task.draw_arguments.y == 0 ||
+        ulong(x) * task.draw_arguments.y > task.max_object_threadgroups) {
       output.x = 0;
       output.y = 0;
       output.z = 0;

@@ -24,6 +24,9 @@
  * overwriting in a command list that has not written the buffer before.
  *
  * Changed for Paneport on 2026-12-24: the draws and dispatches of a pipeline that Metal refused are left out.
+ *
+ * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
+ * counted in 64 bits.
  */
 
 #include "Metal.hpp"
@@ -1501,11 +1504,14 @@ public:
       draw_argument->StartInstance = StartInstanceLocation;
 
       auto PatchCountPerInstance = VertexCountPerInstance / NumControlPoint;
+      // the division below would make a huge number of groups out of no patch
+      if (!PatchCountPerInstance)
+        return;
       auto PatchPerGroup = 32 / enc.tess_threads_per_patch;
       auto ThreadsPerPatch = enc.tess_threads_per_patch;
       auto PatchPerObjectInstance = (PatchCountPerInstance - 1) / PatchPerGroup + 1;
 
-      if (PatchPerObjectInstance * InstanceCount > max_object_threadgroups) {
+      if (uint64_t(PatchPerObjectInstance) * InstanceCount > max_object_threadgroups) {
         WARN(
             "Omitted mesh draw (TS) because of too many object threadgroups (", PatchPerObjectInstance, "x",
             InstanceCount, ")"
@@ -1542,11 +1548,14 @@ public:
       draw_argument->StartInstance = BaseInstance;
 
       auto PatchCountPerInstance = IndexCountPerInstance / NumControlPoint;
+      // the division below would make a huge number of groups out of no patch
+      if (!PatchCountPerInstance)
+        return;
       auto PatchPerGroup = 32 / enc.tess_threads_per_patch;
       auto ThreadsPerPatch = enc.tess_threads_per_patch;
       auto PatchPerObjectInstance = (PatchCountPerInstance - 1) / PatchPerGroup + 1;
 
-      if (PatchPerObjectInstance * InstanceCount > max_object_threadgroups) {
+      if (uint64_t(PatchPerObjectInstance) * InstanceCount > max_object_threadgroups) {
         WARN(
             "Omitted mesh draw (TS) because of too many object threadgroups (", PatchPerObjectInstance, "x",
             InstanceCount, ")"
@@ -1586,7 +1595,7 @@ public:
       auto [vertex_per_warp, vertex_increment_per_wrap] = get_gs_vertex_count(topo);
       auto warp_count = (VertexCountPerInstance - 1) / vertex_increment_per_wrap + 1;
 
-      if (warp_count * InstanceCount > max_object_threadgroups) {
+      if (uint64_t(warp_count) * InstanceCount > max_object_threadgroups) {
         WARN("Omitted mesh draw (GS) because of too many object threadgroups(", warp_count, "x", InstanceCount, ")");
         return;
       }
@@ -1622,7 +1631,7 @@ public:
       auto [vertex_per_warp, vertex_increment_per_wrap] = get_gs_vertex_count(topo);
       auto warp_count = (IndexCountPerInstance - 1) / vertex_increment_per_wrap + 1;
 
-      if (warp_count * InstanceCount > max_object_threadgroups) {
+      if (uint64_t(warp_count) * InstanceCount > max_object_threadgroups) {
         WARN("Omitted mesh draw (GS) because of too many object threadgroups(", warp_count, "x", InstanceCount, ")");
         return;
       }
