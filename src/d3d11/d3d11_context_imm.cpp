@@ -1,6 +1,6 @@
 // Changed for Paneport on 2026-12-23: Map refuses a default resource instead of ending the process, and the lists that a
 // command list holds take part in its execution.
-// Changed for Paneport on 2026-12-31: the queries of stream output.
+// Changed for Paneport on 2026-12-31: the queries of stream output, and a Map that must not wait sends what it needs.
 #include "config/config.hpp"
 #include "d3d11_context_state.hpp"
 #include "d3d11_fence.hpp"
@@ -279,6 +279,10 @@ public:
           return S_OK;
         }
         if (MapFlags & D3D11_MAP_FLAG_DO_NOT_WAIT) {
+          // A game may repeat only this call, so the commands that it waits for must be on their way. The others stay:
+          // most games look once a frame at the copy of an earlier one.
+          if (coherent_seq_id + uint64_t(result) >= current_seq_id)
+            Flush();
           return DXGI_ERROR_WAS_STILL_DRAWING;
         }
         // even it's in a while loop
