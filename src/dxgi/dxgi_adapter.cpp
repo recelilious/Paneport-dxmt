@@ -1,4 +1,6 @@
 // Changed for Paneport on 2026-12-23: sets the event of the memory budget once at its registration (upstream's fix).
+// Changed for Paneport on 2026-12-31: the video memory follows what the program may use, and a 32-bit program
+// sees at most 2,047 MiB of it.
 #include "com/com_guid.hpp"
 #include "com/com_pointer.hpp"
 #include "dxgi_options.hpp"
@@ -174,10 +176,15 @@ public:
 
     pDesc->SubSysId = 0;
     pDesc->Revision = 0;
+    uint64_t video_memory = device_.recommendedMaxWorkingSetSize();
     if (device_.hasUnifiedMemory())
-      pDesc->DedicatedVideoMemory = device_.recommendedMaxWorkingSetSize() / 2; // FIXME: use a more appropriate value
-    else
-      pDesc->DedicatedVideoMemory = device_.recommendedMaxWorkingSetSize();
+      video_memory /= 2; // FIXME: use a more appropriate value
+    video_memory = std::min(video_memory, GetMemoryBudget());
+#ifdef __i386__
+    // SIZE_T has 32 bits here, and programs of that time keep the size in a signed number
+    video_memory = std::min(video_memory, uint64_t(2047) << 20);
+#endif
+    pDesc->DedicatedVideoMemory = video_memory;
     pDesc->DedicatedSystemMemory = 0;
     pDesc->SharedSystemMemory = 0;
     pDesc->AdapterLuid = GetAdapterLuid(device_);
@@ -244,9 +251,11 @@ public:
         MemorySegmentGroup != DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)
       return E_INVALIDARG;
 
-    // we don't actually care about MemorySegmentGroup
-    pVideoMemoryInfo->Budget = device_.recommendedMaxWorkingSetSize();
-    pVideoMemoryInfo->CurrentUsage = device_.currentAllocatedSize();
+    // All memory is in the local group. The other one is empty, as on Windows for a GPU without memory of its own, so
+    // that a game that adds both does not count the memory twice.
+    bool local = MemorySegmentGroup == DXGI_MEMORY_SEGMENT_GROUP_LOCAL;
+    pVideoMemoryInfo->Budget = local ? GetMemoryBudget() : 0;
+    pVideoMemoryInfo->CurrentUsage = local ? device_.currentAllocatedSize() : 0;
     pVideoMemoryInfo->AvailableForReservation = 0;
     pVideoMemoryInfo->CurrentReservation =
         mem_reserved_[uint32_t(MemorySegmentGroup)];
@@ -283,6 +292,19 @@ public:
   D3DKMT_HANDLE STDMETHODCALLTYPE GetLocalD3DKMT() final { return local_kmt_; }
 
 private:
+  /**
+  The GPU has no memory of its own: what it takes is missing for the rest of the program, and the system ends a program
+  that takes more than it may. Windows gives such a GPU half of the memory.
+  */
+  uint64_t GetMemoryBudget() {
+    uint64_t budget = device_.recommendedMaxWorkingSetSize();
+    MEMORYSTATUSEX status = {};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status))
+      budget = std::min<uint64_t>(budget, status.ullTotalPhys / 2);
+    return budget;
+  }
+
   WMT::Reference<WMT::Device> device_;
   D3DKMT_HANDLE local_kmt_ = 0;
   Com<IDXGIFactory> factory_;
