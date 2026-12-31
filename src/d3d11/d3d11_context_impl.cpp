@@ -27,7 +27,8 @@
  *
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
  * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
- * target. DrawAuto draws what it wrote. Clears without a view are ignored.
+ * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw
+ * without a vertex shader is left out.
  */
 
 #include "Metal.hpp"
@@ -5031,6 +5032,10 @@ public:
   DrawCallStatus
   PreDraw() {
     DrawCallStatus status;
+    if (unlikely(!state_.ShaderStages[PipelineStage::Vertex].Shader)) {
+      ERR_ONCE("A draw without a vertex shader is left out");
+      return DrawCallStatus::Invalid;
+    }
     if constexpr (IndexedDraw) {
       if (!state_.InputAssembler.IndexBuffer)
         return DrawCallStatus::Invalid;
