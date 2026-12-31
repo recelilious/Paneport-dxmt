@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: the queries of stream output, and queries answer as predicates.
 #pragma once
 #include "com/com_guid.hpp"
 #include "d3d11_device_child.hpp"
@@ -6,6 +7,26 @@
 #include "../d3d10/d3d10_query.hpp"
 
 namespace dxmt {
+
+inline bool
+IsStreamOutputQuery(D3D11_QUERY query) {
+  return query >= D3D11_QUERY_SO_STATISTICS && query <= D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM3;
+}
+
+inline bool
+IsPredicate(D3D11_QUERY query) {
+  switch (query) {
+  case D3D11_QUERY_OCCLUSION_PREDICATE:
+  case D3D11_QUERY_SO_OVERFLOW_PREDICATE:
+  case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM0:
+  case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM1:
+  case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM2:
+  case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM3:
+    return true;
+  default:
+    return false;
+  }
+}
 
 template <typename Query>
 class MTLD3DQueryBase : public MTLD3D11DeviceChild<Query> {
@@ -31,6 +52,18 @@ public:
     if (riid == __uuidof(ID3D10DeviceChild) || riid == __uuidof(ID3D10Query)) {
       *ppvObject = ref(&d3d10_);
       return S_OK;
+    }
+
+    // a predicate has no functions of its own, so the object of the query serves for it
+    if (IsPredicate(desc_.Query)) {
+      if (riid == __uuidof(ID3D11Predicate)) {
+        *ppvObject = ref(this);
+        return S_OK;
+      }
+      if (riid == __uuidof(ID3D10Predicate)) {
+        *ppvObject = ref(&d3d10_);
+        return S_OK;
+      }
     }
 
     if (logQueryInterfaceError(__uuidof(ID3D11Query), riid)) {
@@ -171,6 +204,17 @@ public:
 HRESULT CreateOcclusionQuery(MTLD3D11Device *pDevice,
                               const D3D11_QUERY_DESC1 *pDesc,
                               ID3D11Query1 **ppQuery);
+
+class MTLD3D11StreamOutputQuery : public ID3D11Query1 {
+public:
+  virtual HRESULT GetData(void *data) = 0;
+  virtual StreamOutputQuery *Begin() = 0;
+  virtual StreamOutputQuery *End() = 0;
+};
+
+HRESULT CreateStreamOutputQuery(MTLD3D11Device *pDevice,
+                                const D3D11_QUERY_DESC1 *pDesc,
+                                ID3D11Query1 **ppQuery);
 
 class MTLD3D11TimestampQuery : public ID3D11Query1 {
 public:

@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-23: Map refuses a default resource instead of ending the process, and the lists that a
 // command list holds take part in its execution.
+// Changed for Paneport on 2026-12-31: the queries of stream output.
 #include "config/config.hpp"
 #include "d3d11_context_state.hpp"
 #include "d3d11_fence.hpp"
@@ -350,6 +351,12 @@ public:
       break;
     }
     default:
+      if (IsStreamOutputQuery(desc.Query)) {
+        EmitST([query = Rc(static_cast<MTLD3D11StreamOutputQuery *>(pAsync)->Begin())](ArgumentEncodingContext &enc) {
+          enc.beginStreamOutputQuery(query.ptr());
+        });
+        break;
+      }
       ERR("Unknown query type ", desc.Query);
       break;
     }
@@ -407,6 +414,12 @@ public:
       break;
     }
     default:
+      if (IsStreamOutputQuery(desc.Query)) {
+        if (auto query = static_cast<MTLD3D11StreamOutputQuery *>(pAsync)->End())
+          EmitST([query = Rc(query)](ArgumentEncodingContext &enc) { enc.endStreamOutputQuery(query.ptr()); });
+        promote_flush = true;
+        break;
+      }
       ERR("Unknown query type ", desc.Query);
       break;
     }
@@ -483,6 +496,10 @@ public:
       return S_OK;
     }
     default:
+      if (IsStreamOutputQuery(desc.Query)) {
+        hr = static_cast<MTLD3D11StreamOutputQuery *>(pAsync)->GetData(pData);
+        break;
+      }
       ERR("Unknown query type ", desc.Query);
       return E_FAIL;
     }

@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: the queries of stream output.
 #include "d3d11_query.hpp"
 #include "dxmt_occlusion_query.hpp"
 
@@ -79,6 +80,59 @@ CreateOcclusionQuery(MTLD3D11Device *pDevice, const D3D11_QUERY_DESC1 *pDesc, ID
     return S_OK;
   }
   return S_FALSE;
+}
+
+class MTLD3D11StreamOutputQueryImpl : public MTLD3DQueryBase<MTLD3D11StreamOutputQuery> {
+  using MTLD3DQueryBase<MTLD3D11StreamOutputQuery>::MTLD3DQueryBase;
+
+  bool building_ = false;
+  Rc<StreamOutputQuery> query_;
+
+  virtual UINT STDMETHODCALLTYPE
+  GetDataSize() override {
+    return IsPredicate(desc_.Query) ? sizeof(BOOL) : sizeof(D3D11_QUERY_DATA_SO_STATISTICS);
+  };
+
+  virtual HRESULT
+  GetData(void *data) override {
+    if (building_)
+      return DXGI_ERROR_INVALID_CALL;
+    StreamOutputStatistics value;
+    if (query_.ptr() && !query_->getValue(&value))
+      return S_FALSE;
+    // the code of a vertex shader writes stream 0 alone
+    if (desc_.Query >= D3D11_QUERY_SO_STATISTICS_STREAM1)
+      value = {};
+    if (!data)
+      return S_OK;
+    if (IsPredicate(desc_.Query))
+      *(BOOL *)data = value.written != value.needed;
+    else
+      *(D3D11_QUERY_DATA_SO_STATISTICS *)data = {value.written, value.needed};
+    return S_OK;
+  }
+
+  virtual StreamOutputQuery *
+  Begin() override {
+    building_ = true;
+    query_ = new StreamOutputQuery();
+    return query_.ptr();
+  };
+
+  virtual StreamOutputQuery *
+  End() override {
+    // an End() alone counts nothing
+    if (!building_)
+      query_ = nullptr;
+    building_ = false;
+    return query_.ptr();
+  };
+};
+
+HRESULT
+CreateStreamOutputQuery(MTLD3D11Device *pDevice, const D3D11_QUERY_DESC1 *pDesc, ID3D11Query1 **ppQuery) {
+  *ppQuery = ref(new MTLD3D11StreamOutputQueryImpl(pDevice, pDesc));
+  return S_OK;
 }
 
 class MTLD3D11TimestampQueryImpl : public MTLD3DQueryBase<MTLD3D11TimestampQuery> {

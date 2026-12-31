@@ -27,7 +27,7 @@
  *
  * Changed for Paneport on 2026-12-31: a patch draw without a whole patch is left out, and the groups of a draw are
  * counted in 64 bits. Stream output goes on behind the last draw, stops at the end of the buffers and needs no
- * target.
+ * target. DrawAuto draws what it wrote.
  */
 
 #include "Metal.hpp"
@@ -1333,7 +1333,11 @@ public:
     if (unlikely(!VertexCount))
       return;
     std::lock_guard<mutex_t> lock(mutex);
+    DrawVertices(VertexCount, StartVertexLocation);
+  }
 
+  void
+  DrawVertices(UINT VertexCount, UINT StartVertexLocation) {
     WMTPrimitiveType Primitive;
     uint32_t ControlPointCount;
     if(!to_metal_primitive_type(state_.InputAssembler.Topology, Primitive, ControlPointCount))
@@ -1349,13 +1353,16 @@ public:
     }
     EmitStreamOutput(VertexCount, 1);
     EmitOP([Primitive, StartVertexLocation, VertexCount](ArgumentEncodingContext& enc) {
+      auto ResolvedCount = enc.resolveVertexCount(VertexCount);
+      if (!ResolvedCount)
+        return;
       enc.bumpVisibilityResultOffset();
       enc.resolveRenderPassBarrier();
       auto &cmd = enc.encodeRenderCommand<wmtcmd_render_draw>();
       cmd.type = WMTRenderCommandDraw;
       cmd.primitive_type = Primitive;
       cmd.vertex_start = StartVertexLocation;
-      cmd.vertex_count = VertexCount;
+      cmd.vertex_count = ResolvedCount;
       cmd.base_instance = 0;
       cmd.instance_count = 1;
     });
@@ -1502,13 +1509,16 @@ public:
     auto draw_arguments_offset = PreAllocateArgumentBuffer(sizeof(DXMT_DRAW_ARGUMENTS), 32);
     auto max_object_threadgroups = max_object_threadgroups_;
     EmitOP([=](ArgumentEncodingContext &enc) {
+      auto VertexCount = enc.resolveVertexCount(VertexCountPerInstance);
+      if (!VertexCount)
+        return;
       DXMT_DRAW_ARGUMENTS *draw_argument = enc.getMappedArgumentBuffer<DXMT_DRAW_ARGUMENTS>(draw_arguments_offset);
       draw_argument->StartVertex = StartVertexLocation;
-      draw_argument->VertexCount = VertexCountPerInstance;
+      draw_argument->VertexCount = VertexCount;
       draw_argument->InstanceCount = InstanceCount;
       draw_argument->StartInstance = StartInstanceLocation;
 
-      auto PatchCountPerInstance = VertexCountPerInstance / NumControlPoint;
+      auto PatchCountPerInstance = VertexCount / NumControlPoint;
       // the division below would make a huge number of groups out of no patch
       if (!PatchCountPerInstance)
         return;
@@ -1591,14 +1601,17 @@ public:
     auto draw_arguments_offset = PreAllocateArgumentBuffer(sizeof(DXMT_DRAW_ARGUMENTS), 32);
     auto max_object_threadgroups = max_object_threadgroups_;
     EmitOP([=, topo = state_.InputAssembler.Topology](ArgumentEncodingContext &enc) {
+      auto VertexCount = enc.resolveVertexCount(VertexCountPerInstance);
+      if (!VertexCount)
+        return;
       DXMT_DRAW_ARGUMENTS *draw_argument = enc.getMappedArgumentBuffer<DXMT_DRAW_ARGUMENTS>(draw_arguments_offset);
       draw_argument->StartVertex = StartVertexLocation;
-      draw_argument->VertexCount = VertexCountPerInstance;
+      draw_argument->VertexCount = VertexCount;
       draw_argument->InstanceCount = InstanceCount;
       draw_argument->StartInstance = StartInstanceLocation;
 
       auto [vertex_per_warp, vertex_increment_per_wrap] = get_gs_vertex_count(topo);
-      auto warp_count = (VertexCountPerInstance - 1) / vertex_increment_per_wrap + 1;
+      auto warp_count = (VertexCount - 1) / vertex_increment_per_wrap + 1;
 
       if (uint64_t(warp_count) * InstanceCount > max_object_threadgroups) {
         WARN("Omitted mesh draw (GS) because of too many object threadgroups(", warp_count, "x", InstanceCount, ")");
@@ -1881,7 +1894,7 @@ public:
   DrawAuto() override {
     std::lock_guard<mutex_t> lock(mutex);
 
-    EmitST([](ArgumentEncodingContext &enc) { enc.setCompatibilityFlag(FeatureCompatibility::UnsupportedDrawAuto); });
+    DrawVertices(kVertexCountAuto, 0);
   }
 
   void

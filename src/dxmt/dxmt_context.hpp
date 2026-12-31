@@ -17,7 +17,8 @@
  *
  * Changed for Paneport on 2026-12-23: a command list that another one executes finds its queries.
  *
- * Changed for Paneport on 2026-12-31: stream output goes on where it ended and stops at the end of the buffers.
+ * Changed for Paneport on 2026-12-31: stream output goes on where it ended and stops at the end of the buffers, and
+ * it is counted for DrawAuto and the queries.
  */
 
 #pragma once
@@ -110,6 +111,11 @@ struct StreamOutputBinding {
   uint64_t address;             // of its first byte
   EncoderId encoder;
 };
+
+/**
+The vertex count of a DrawAuto: it is known only where the draws before it are encoded.
+*/
+constexpr uint32_t kVertexCountAuto = ~0u;
 
 /**
 What a draw of the stream output of a vertex shader needs to know: the CPU knows it, unless the draw is indirect.
@@ -500,6 +506,16 @@ public:
     so_[slot] = {std::move(buffer), nullptr, 0, {}};
   }
 
+  uint32_t
+  resolveVertexCount(uint32_t vertex_count) {
+    if (likely(vertex_count != kVertexCountAuto))
+      return vertex_count;
+    auto &source = vbuf_[0];
+    if (!source.buffer.ptr() || !source.stride || source.buffer->stream_output_filled <= source.offset)
+      return 0;
+    return (source.buffer->stream_output_filled - source.offset) / source.stride;
+  }
+
   void
   bindVertexBuffer(unsigned slot, unsigned offset, unsigned stride, Rc<Buffer> &&buffer) {
     auto &entry = vbuf_[slot];
@@ -798,6 +814,8 @@ public:
   void bumpVisibilityResultOffset();
   void beginVisibilityResultQuery(Rc<VisibilityResultQuery> &&query);
   void endVisibilityResultQuery(Rc<VisibilityResultQuery> &&query);
+  void beginStreamOutputQuery(StreamOutputQuery *query) { query->begin(so_statistics_); }
+  void endStreamOutputQuery(StreamOutputQuery *query) { query->end(so_statistics_); }
   void
   pushDeferredVisibilityQueries(Rc<VisibilityResultQuery> *list) {
     deferred_visibility_query_stack_.push_back(list);
@@ -891,6 +909,7 @@ private:
   std::array<UnorderedAccessViewBinding, kUAVBindings> cs_uav_;
 
   std::array<StreamOutputBinding, kStreamOutputSlots> so_;
+  StreamOutputStatistics so_statistics_; // of all draws so far
 
   WMT::Reference<WMT::SamplerState> dummy_sampler_;
   WMTSamplerInfo dummy_sampler_info_;

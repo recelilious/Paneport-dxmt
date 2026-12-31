@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-23: calls that are not supported return to the game instead of ending the process.
-// Changed for Paneport on 2026-12-31: stream output of vertex shader code, also when the stream is rasterized.
+// Changed for Paneport on 2026-12-31: stream output of vertex shader code, also when the stream is rasterized, and the
+// queries of stream output.
 #include "com/com_guid.hpp"
 #include "d3d11_fence.hpp"
 #include "d3d11_input_layout.hpp"
@@ -989,6 +990,8 @@ public:
       return S_OK;
     }
     default:
+      if (IsStreamOutputQuery(pQueryDesc->Query))
+        return CreateStreamOutputQuery(this, pQueryDesc, ppQuery);
       ERR("CreateQuery1: query type not implemented: ", pQueryDesc->Query);
       return E_NOTIMPL;
     }

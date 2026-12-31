@@ -1,6 +1,7 @@
 // Changed for Paneport on 2026-12-03: keeps the latest GPU end time without a thread_local variable.
 // Changed for Paneport on 2026-12-22: the results that a 32-bit build shares with the CPU fill whole pages.
 // Changed for Paneport on 2026-12-24: that memory starts as zeros.
+// Changed for Paneport on 2026-12-31: the queries of stream output.
 #pragma once
 
 #include <atomic>
@@ -234,6 +235,52 @@ public:
 
 private:
   uint64_t cached_value_ = ~0ull;
+  std::atomic<uint32_t> refcount_ = {0u};
+};
+
+struct StreamOutputStatistics {
+  uint64_t written = 0;
+  uint64_t needed = 0;
+};
+
+/**
+What stream output wrote between two points. The encoding thread counts it, so it is known as soon as the end is
+encoded, before the GPU has run the draws.
+*/
+class StreamOutputQuery {
+public:
+  void
+  incRef() {
+    refcount_.fetch_add(1u, std::memory_order_acquire);
+  }
+  void
+  decRef() {
+    if (refcount_.fetch_sub(1u, std::memory_order_release) == 1u)
+      delete this;
+  }
+
+  void
+  begin(const StreamOutputStatistics &now) {
+    value_ = now;
+  }
+
+  void
+  end(const StreamOutputStatistics &now) {
+    value_ = {now.written - value_.written, now.needed - value_.needed};
+    ready_.store(true, std::memory_order_release);
+  }
+
+  bool
+  getValue(StreamOutputStatistics *value) {
+    if (!ready_.load(std::memory_order_acquire))
+      return false;
+    *value = value_;
+    return true;
+  }
+
+private:
+  StreamOutputStatistics value_;
+  std::atomic<bool> ready_ = false;
   std::atomic<uint32_t> refcount_ = {0u};
 };
 

@@ -1,10 +1,11 @@
+// Changed for Paneport on 2026-12-31: the object of a query serves as a predicate too.
 #pragma once
 
 #include "d3d10_util.hpp"
 
 namespace dxmt {
 
-class MTLD3D10Query final : public ID3D10Query {
+class MTLD3D10Query final : public ID3D10Predicate {
 
 public:
   MTLD3D10Query(ID3D11Query *d3d11, ID3D11DeviceContext *d3d11_context) : d3d11(d3d11), d3d11_context(d3d11_context) {}

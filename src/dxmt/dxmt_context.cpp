@@ -168,13 +168,17 @@ ArgumentEncodingContext::encodeStreamOutputTargets(uint64_t offset, const Stream
   }
 
   const uint64_t size = draw.primitive_size;
-  uint64_t primitives = draw.vertex_count / size;
+  const uint64_t vertex_count = resolveVertexCount(draw.vertex_count);
+  uint64_t primitives = vertex_count / size;
   if (draw.strip)
-    primitives = draw.vertex_count < size ? 0 : draw.vertex_count - size + 1;
-  const uint64_t vertices = draw.strip && primitives ? draw.vertex_count : primitives * size;
+    primitives = vertex_count < size ? 0 : vertex_count - size + 1;
+  const uint64_t vertices = draw.strip && primitives ? vertex_count : primitives * size;
   /* Only whole primitives of the room, also for a strip: Direct3D writes no more than that. */
   const uint64_t limit = std::min(indirect ? ~0ull : vertices * draw.instance_count, room / size * size);
   const uint64_t written = std::min(primitives * draw.instance_count, room / size); // primitives, as Direct3D counts
+
+  so_statistics_.needed += primitives * draw.instance_count;
+  so_statistics_.written += written;
 
   for (unsigned slot = 0; slot < kStreamOutputSlots; slot++) {
     /* ~0u takes every vertex and puts all instances at one place. */
