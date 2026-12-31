@@ -1,3 +1,4 @@
+// Changed for Paneport on 2027-01-01: the encode thread can be ended before the device's own parts.
 /*
  * Copyright 2026 Feifan He for CodeWeavers
  * Copyright 2026 Marc-Aurel Zent for CodeWeavers
@@ -166,6 +167,7 @@ private:
   CpuFence cpu_coherent;
   CpuFence frame_latency_fence_;
   std::atomic_bool stopped;
+  std::atomic_uint64_t encode_end = 0; // the encode thread ends before this chunk, 0: it goes on
 
   std::array<CommandChunk, kCommandChunkCount> chunks;
   uint64_t encoder_seq = 1;
@@ -248,6 +250,12 @@ public:
 
   */
   void CommitCurrentChunk();
+
+  /**
+  Encodes the chunks that were committed and ends the encode thread. What their commands point to, such as pipelines,
+  must live until this returns. Nothing may be committed afterwards.
+  */
+  void FinishEncoding();
 
   uint64_t CurrentFrameSeq() {
     return frame_count + 1;

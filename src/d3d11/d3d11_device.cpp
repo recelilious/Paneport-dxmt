@@ -1,6 +1,7 @@
 // Changed for Paneport on 2026-12-23: calls that are not supported return to the game instead of ending the process.
 // Changed for Paneport on 2026-12-31: stream output of vertex shader code, also when the stream is rasterized, and the
 // queries of stream output. EnqueueSetEvent sets the event. The formats of three 32-bit numbers are for buffers only.
+// Changed for Paneport on 2027-01-01: a device encodes what was committed before its own parts go.
 #include "com/com_guid.hpp"
 #include "d3d11_fence.hpp"
 #include "d3d11_input_layout.hpp"
@@ -68,6 +69,9 @@ public:
     is_traced_ = !!::GetModuleHandle("dxgitrace.dll");
     format_inspector_.Inspect(GetMTLDevice());
   }
+
+  // The commands that wait to be encoded point to pipelines that this device owns.
+  ~MTLD3D11DeviceImpl() { device_.queue().FinishEncoding(); }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
                                            void **ppvObject) override {
