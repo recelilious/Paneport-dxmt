@@ -17,7 +17,8 @@
  *
  * Changed for Paneport on 2026-12-23: drops writes past the end of a typed buffer (upstream's fix).
  * Changed for Paneport on 2026-12-31: atomics past the end of a view or on a counter that is not bound do nothing. The
- * level of detail bias of a sampler counts for samples with gradients and for the calculated level too.
+ * level of detail bias of a sampler counts for samples with gradients and for the calculated level too. A typed buffer
+ * can have elements of three numbers.
  */
 
 #include "dxbc_converter_base.hpp"
@@ -1368,14 +1369,19 @@ Converter::operator()(const InstLoad &load) {
   llvm::Value *SampleIndex = nullptr;
   llvm::Constant *Offset = nullptr;
   llvm::Value *OOB = nullptr;
+  llvm::Value *ThreeNumbers = nullptr;
 
   switch (Tex->Logical) {
-  case Texture::texture_buffer:
-    Address = LoadOperand(load.src_address, kMaskComponentX);
-    Offset = air.getInt(load.offsets[0]);
-    OOB = ir.CreateICmpUGE(ir.CreateAdd(Address, Offset), DecodeTextureBufferElement(Tex->Metadata));
+  case Texture::texture_buffer: {
+    auto Elements = DecodeTextureBufferElement(Tex->Metadata);
+    Address = ir.CreateAdd(LoadOperand(load.src_address, kMaskComponentX), air.getInt(load.offsets[0]));
+    Offset = air.getInt(0);
+    OOB = ir.CreateICmpUGE(Address, ir.CreateAnd(Elements, ~SM50_TYPED_BUFFER_THREE_NUMBERS));
+    ThreeNumbers = ir.CreateIsNotNull(ir.CreateAnd(Elements, SM50_TYPED_BUFFER_THREE_NUMBERS));
+    Address = ir.CreateMul(Address, ir.CreateSelect(ThreeNumbers, air.getInt(3), air.getInt(1)));
     Address = ir.CreateAdd(Address, DecodeTextureBufferOffset(Tex->Metadata));
     break;
+  }
   case Texture::texture1d:
     Address = LoadOperand(load.src_address, kMaskComponentX);
     Address = ir.CreateInsertElement(llvm::ConstantInt::getNullValue(air.getIntTy(2)), Address, 0ull);
@@ -1429,6 +1435,35 @@ Converter::operator()(const InstLoad &load) {
 
   auto [Value, Residency] =
       air.CreateRead(Tex->Texture, Tex->Handle, Address, ArrayIndex, SampleIndex, LOD, Tex->GlobalCoherent);
+
+  // Whether the elements have three numbers is a matter of the view, not of the shader. A load that takes only the
+  // first number, as from every Buffer<float>, needs no more.
+  if (ThreeNumbers && (MemoryAccessMask(GetMask(load.dst), Tex->Swizzle) & ~kMaskComponentX)) {
+    auto Before = ir.GetInsertBlock();
+    auto ReadMore = llvm::BasicBlock::Create(ir.getContext(), "read_three_numbers", Before->getParent());
+    auto Done = llvm::BasicBlock::Create(ir.getContext(), "read_done", Before->getParent());
+
+    ir.CreateCondBr(ThreeNumbers, ReadMore, Done);
+    ir.SetInsertPoint(ReadMore);
+    auto Element = Value;
+    for (uint32_t Component = 1; Component < 3; Component++) {
+      auto Next = ir.CreateSelect(OOB, Address, ir.CreateAdd(Address, air.getInt(Component)));
+      auto Number = air.CreateRead(
+          Tex->Texture, Tex->Handle, Next, ArrayIndex, SampleIndex, LOD, Tex->GlobalCoherent
+      ).first;
+      Element = ir.CreateInsertElement(Element, ir.CreateExtractElement(Number, (uint64_t)0), Component);
+    }
+    auto One = Value->getType()->getScalarType()->isFloatTy() ? (llvm::Constant *)air.getFloat(1.0f)
+                                                              : (llvm::Constant *)air.getInt(1);
+    Element = ir.CreateInsertElement(Element, One, 3);
+    ir.CreateBr(Done);
+
+    ir.SetInsertPoint(Done);
+    auto Result = ir.CreatePHI(Value->getType(), 2);
+    Result->addIncoming(Value, Before);
+    Result->addIncoming(Element, ReadMore);
+    Value = Result;
+  }
 
   StoreOperand(load.dst, MaskSwizzle(Value, GetMask(load.dst), Tex->Swizzle));
 }
@@ -2276,7 +2311,7 @@ Converter::operator()(const InstBufferInfo &bufinfo) {
       Value = ir.CreateUDiv(Value, ir.getInt32(Buf->StructureStride));
     }
   } else if (auto Tex = LoadTexture(bufinfo.src); Tex) {
-    Value = DecodeTextureBufferElement(Tex->Metadata);
+    Value = ir.CreateAnd(DecodeTextureBufferElement(Tex->Metadata), ~SM50_TYPED_BUFFER_THREE_NUMBERS);
   }
 
   StoreOperand(bufinfo.dst, Value);

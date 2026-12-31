@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-23: a new version of the generated shaders, with upstream's fixes to them.
-// Changed for Paneport on 2026-12-31: a new version of the generated shaders, with other stream output.
+// Changed for Paneport on 2026-12-31: a new version of the generated shaders, with other stream output and reads
+// of buffers whose elements are three numbers.
 #include "stddef.h"
 #include "stdint.h"
 #include "stdbool.h"
@@ -8,6 +9,12 @@
 #define __AIRCONV_H
 
 #define AIRCONV_VERSION 33
+
+/**
+Set in the element count of a typed buffer whose elements are three 32-bit numbers. Most GPUs have no such format in
+Metal, so the texture holds single numbers, its offset counts them, and the shader reads three for each element.
+*/
+#define SM50_TYPED_BUFFER_THREE_NUMBERS 0x80000000u
 
 #ifdef __cplusplus
 #include <string>
