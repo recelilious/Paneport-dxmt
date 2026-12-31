@@ -1,3 +1,4 @@
+// Changed for Paneport on 2026-12-31: no dynamic textures of the typed formats of depth with stencil, as before.
 #include "com/com_pointer.hpp"
 #include "d3d11_device.hpp"
 #include "d3d11_texture.hpp"
@@ -116,6 +117,10 @@ HRESULT CreateDynamicTextureInternal(MTLD3D11Device *pDevice,
                                     const typename tag::DESC1 *pDesc,
                                     const D3D11_SUBRESOURCE_DATA *pInitialData,
                                     typename tag::COM_IMPL **ppTexture) {
+  // A shader cannot read these formats, so Direct3D has no dynamic texture of them
+  if (pDesc->Format == DXGI_FORMAT_D24_UNORM_S8_UINT || pDesc->Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT)
+    return E_INVALIDARG;
+
   WMTTextureInfo info;
   typename tag::DESC1 finalDesc;
   if (FAILED(CreateMTLTextureDescriptor(pDevice, pDesc, &finalDesc, &info))) {

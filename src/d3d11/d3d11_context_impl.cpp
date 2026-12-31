@@ -30,7 +30,8 @@
  * target. DrawAuto draws what it wrote. Clears without a view are ignored, and a draw without a vertex shader is
  * left out. A pipeline that reads the indices itself is made for their format, and the table of vertex buffers for the
  * layout. Constant buffers that are set without a range start at 0 again. A clear of one slice of a 3D texture
- * clears that slice. A read-only depth stencil view is not written.
+ * clears that slice. A read-only depth stencil view is not written. A depth buffer of a typed format is not updated, as
+ * before.
  */
 
 #include "Metal.hpp"
@@ -544,6 +545,10 @@ public:
       DstFormat(Dst_.FormatDescription) {
 
     if (DstFormat.PixelFormat == WMTPixelFormatInvalid || DstFormat.BytesPerTexel == 0)
+      return;
+    // Direct3D updates no depth buffer, and Metal cannot copy both planes at once
+    if ((DstFormat.Flag & (MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL | MTL_DXGI_FORMAT_TYPELESS)) ==
+        MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL)
       return;
 
     switch (Dst_.Dimension) {

@@ -14,6 +14,8 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Changed for Paneport on 2026-12-31: no views of a buffer in a format of depth with stencil, as before.
  */
 
 #include "com/com_pointer.hpp"
@@ -187,7 +189,7 @@ public:
       if (FAILED(MTLQueryDXGIFormat(m_parent->GetMTLDevice(), finalDesc.Format, format))) {
         return E_FAIL;
       }
-      if (!format.BytesPerTexel) {
+      if (!format.BytesPerTexel || (format.Flag & MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL)) {
         ERR("D3D11Buffer::CreateShaderResourceView: not an ordinary or packed format: ", finalDesc.Format);
         return E_FAIL;
       }
@@ -265,7 +267,7 @@ public:
       if (FAILED(MTLQueryDXGIFormat(m_parent->GetMTLDevice(), finalDesc.Format, format))) {
         return E_FAIL;
       }
-      if (!format.BytesPerTexel) {
+      if (!format.BytesPerTexel || (format.Flag & MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL)) {
         ERR("D3D11Buffer::CreateUnorderedAccessView: not an ordinary or packed format: ", finalDesc.Format);
         return E_FAIL;
       }
