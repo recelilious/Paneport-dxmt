@@ -55,7 +55,7 @@ private:
   dxmt::mutex mutex_;
   Rc<BufferAllocation> name_;
   uint32_t name_suballocation_ = 0;
-  bool owned_by_command_list_ = false;
+  std::atomic<bool> owned_by_command_list_ = false; // written under the lock
   const bool may_share_pages_;
   uint32_t single_allocations_left_;
 };

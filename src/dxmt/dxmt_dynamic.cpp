@@ -79,10 +79,11 @@ DynamicBuffer::recycle(uint64_t current_seq_id, Rc<BufferAllocation> &&allocatio
 
 uint32_t
 DynamicBuffer::nextSuballocation() {
-  std::lock_guard<dxmt::mutex> lock(mutex_);
   /* A command list can run again, and then the parts behind its last one would be given out a
-     second time while the GPU still reads them. */
-  if (owned_by_command_list_)
+     second time while the GPU still reads them. Each Map comes here, so it takes no lock: only the
+     immediate context changes the name, and a list that gives the name back meanwhile is seen at
+     the next call. */
+  if (owned_by_command_list_.load(std::memory_order_acquire))
     return 0;
   if (name_->hasSuballocatoin(name_suballocation_ + 1)) {
     return ++name_suballocation_;
