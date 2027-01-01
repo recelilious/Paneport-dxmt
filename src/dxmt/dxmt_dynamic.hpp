@@ -1,3 +1,5 @@
+// Changed for Paneport on 2027-01-01: a buffer that is renamed very often takes its memory from
+// pages.
 #pragma once
 #include "dxmt_buffer.hpp"
 #include "dxmt_texture.hpp"
@@ -30,7 +32,11 @@ public:
     return name_->mappedMemory(name_suballocation_);
   }
 
-  DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags);
+  /**
+   * \param may_share_pages once many allocations of its own were not enough, new ones are pages
+   *        that hold many
+   */
+  DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags, bool may_share_pages = false);
 
   struct QueueEntry {
     Rc<BufferAllocation> allocation;
@@ -50,6 +56,8 @@ private:
   Rc<BufferAllocation> name_;
   uint32_t name_suballocation_ = 0;
   bool owned_by_command_list_ = false;
+  const bool may_share_pages_;
+  uint32_t single_allocations_ = 0;
 };
 
 class DynamicLinearTexture {

@@ -1,4 +1,6 @@
 // Changed for Paneport on 2026-12-31: a shader resource view can have elements of three numbers.
+// Changed for Paneport on 2027-01-01: many updates of one default constant buffer share pages of
+// memory.
 /*
  * Copyright 2026 Feifan He for CodeWeavers
  *
@@ -117,7 +119,12 @@ public:
     structured = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
     allow_raw_view = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
     if (!(desc.BindFlags & kD3D11OutputBindFlags)) {
-      dynamic_ = new DynamicBuffer(buffer_.ptr(), flags);
+      // Games update one such buffer for each draw. A buffer of Metal for each update makes a pass
+      // slow.
+      const bool may_share_pages = pDesc->Usage == D3D11_USAGE_DEFAULT &&
+                                   (pDesc->BindFlags & D3D11_BIND_CONSTANT_BUFFER) &&
+                                   pDesc->ByteWidth <= DXMT_PAGE_SIZE / 2;
+      dynamic_ = new DynamicBuffer(buffer_.ptr(), flags, may_share_pages);
     }
   }
 
