@@ -35,7 +35,8 @@
  * stand for.
  *
  * Changed for Paneport on 2027-01-01: a rasterizer state is told whether the depth has 24 bits.
- * Constant buffers are bound with the length of their range.
+ * Constant buffers are bound with the length of their range. A copy between buffers of two sizes is left out, and no
+ * copy between buffers ends behind one of them.
  *
  * Changed for Paneport on 2027-01-01: the viewport carries the constant depth bias of a state that
  * also has a slope on 24-bit depth.
@@ -1135,6 +1136,13 @@ public:
     case D3D11_RESOURCE_DIMENSION_BUFFER: {
       if (Src.Dimension != D3D11_RESOURCE_DIMENSION_BUFFER)
         return;
+      // Windows leaves out a copy between buffers of two sizes.
+      D3D11_BUFFER_DESC dst_desc;
+      D3D11_BUFFER_DESC src_desc;
+      ((ID3D11Buffer *)pDstResource)->GetDesc(&dst_desc);
+      ((ID3D11Buffer *)pSrcResource)->GetDesc(&src_desc);
+      if (dst_desc.ByteWidth != src_desc.ByteWidth)
+        return;
       CopyBuffer((ID3D11Buffer *)pDstResource, 0, 0, 0, 0, (ID3D11Buffer *)pSrcResource, 0, nullptr);
       break;
     }
@@ -1219,6 +1227,10 @@ public:
     if (auto uav = static_cast<D3D11UnorderedAccessView *>(pSrcView)) {
       if (!uav->hasCounter())
         return;
+      D3D11_BUFFER_DESC dst_desc;
+      pDstBuffer->GetDesc(&dst_desc);
+      if (dst_desc.ByteWidth < 4 || DstAlignedByteOffset > dst_desc.ByteWidth - 4)
+        return;
       if (auto staging_dst = GetStagingResource(pDstBuffer, 0)) {
         SwitchToBlitEncoder(CommandBufferState::ReadbackBlitEncoderActive);
         UseCopyDestination(staging_dst);
@@ -1280,11 +1292,14 @@ public:
       uint32_t copy_offset = 0;
       uint32_t copy_len = desc.ByteWidth;
       if (pDstBox) {
-        if (pDstBox->right <= pDstBox->left) {
+        // Nothing is written behind the buffer, where another one or its row of zeros lies. Windows leaves it
+        // undefined what an update that ends there does.
+        const uint32_t copy_end = std::min(pDstBox->right, desc.ByteWidth);
+        if (copy_end <= pDstBox->left) {
           return;
         }
         copy_offset = pDstBox->left;
-        copy_len = pDstBox->right - copy_offset;
+        copy_len = copy_end - copy_offset;
       }
       UINT buffer_len = 0;
       UINT unused_bind_flag = 0;
@@ -3914,8 +3929,11 @@ public:
       SrcBox.left = 0;
       SrcBox.right = src_desc.ByteWidth;
     }
-    if (SrcBox.right <= SrcBox.left)
+    // As with an update, nothing is read or written behind a buffer.
+    SrcBox.right = std::min(SrcBox.right, src_desc.ByteWidth);
+    if (SrcBox.right <= SrcBox.left || DstX >= dst_desc.ByteWidth)
       return;
+    SrcBox.right = SrcBox.left + std::min(SrcBox.right - SrcBox.left, dst_desc.ByteWidth - DstX);
     if (auto staging_dst = GetStagingResource(pDstResource, DstSubresource)) {
       if (auto staging_src = GetStagingResource(pSrcResource, SrcSubresource)) {
         SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);

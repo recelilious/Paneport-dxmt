@@ -1,3 +1,5 @@
+// Changed for Paneport on 2027-01-01: the table of constant buffers holds their lengths.
+
 #include "DXBCParser/ShaderBinary.h"
 #include "dxbc_converter.hpp"
 #include "dxbc_instructions.hpp"
