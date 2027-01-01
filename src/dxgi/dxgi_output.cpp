@@ -302,12 +302,21 @@ public:
     const uint64_t since = uint64_t(now.QuadPart) % ticks;
     const uint64_t next = since * numerator / ticks + 1;
     const int64_t end = now.QuadPart + int64_t((next * ticks + numerator - 1) / numerator - since);
-    /* Sleep() takes whole milliseconds. What it sleeps too long does not add up, because the next
-       call waits for the same row of refreshes. */
+    /* On Apple's systems Sleep() ends several milliseconds late, which can be more than a whole
+       refresh, and a waitable timer does not. What the wait lasts too long does not add up, because
+       the next call waits for the same row of refreshes. */
+    HANDLE timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
     while (now.QuadPart < end) {
-      Sleep(DWORD(((end - now.QuadPart) * 1000 + frequency.QuadPart - 1) / frequency.QuadPart));
+      const int64_t left = end - now.QuadPart;
+      LARGE_INTEGER due; /* In units of 100 ns, and negative for a time from now on. */
+      due.QuadPart = -((left * 10000000 + frequency.QuadPart - 1) / frequency.QuadPart);
+      if (!timer || !SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) ||
+          WaitForSingleObject(timer, INFINITE) != WAIT_OBJECT_0)
+        Sleep(DWORD((left * 1000 + frequency.QuadPart - 1) / frequency.QuadPart));
       QueryPerformanceCounter(&now);
     }
+    if (timer)
+      CloseHandle(timer);
     return S_OK;
   }
 
