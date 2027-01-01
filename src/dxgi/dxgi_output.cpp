@@ -1,3 +1,5 @@
+// Changed for Paneport on 2027-01-01: WaitForVBlank waits at the rate of the display mode.
+
 #include <algorithm>
 #include <numeric>
 
@@ -148,6 +150,7 @@ public:
           float(i) / float(DXMT_GAMMA_CP_COUNT - 1);
     }
     gamma_ramp_.version = 0;
+    QueryPerformanceCounter(&first_refresh_);
   }
 
   ~MTLDXGIOutputImpl() {}
@@ -276,7 +279,34 @@ public:
 
   HRESULT
   STDMETHODCALLTYPE
-  WaitForVBlank() final { return S_OK; }
+  WaitForVBlank() final {
+    /* Nothing tells this side when the display refreshes, so the refreshes are counted from the
+       making of this object. Their rate is right, which is what a program that paces itself by this
+       call needs; the moment within a refresh is not. Below 24 the driver gives no rate: 0 and 1
+       stand for a default. */
+    uint64_t numerator = 60, denominator = 1;
+    wsi::WsiMode mode = {};
+    if (wsi::getCurrentDisplayMode(monitor_, &mode) && mode.refreshRate.denominator &&
+        mode.refreshRate.numerator / mode.refreshRate.denominator >= 24) {
+      numerator = mode.refreshRate.numerator;
+      denominator = mode.refreshRate.denominator;
+    }
+
+    LARGE_INTEGER frequency, now;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&now);
+    /* The refresh with the number n is at n * ticks / numerator. */
+    const uint64_t ticks = uint64_t(frequency.QuadPart) * denominator;
+    const uint64_t next = uint64_t(now.QuadPart - first_refresh_.QuadPart) * numerator / ticks + 1;
+    const int64_t end = first_refresh_.QuadPart + int64_t((next * ticks + numerator - 1) / numerator);
+    /* Sleep() takes whole milliseconds. What it sleeps too long does not add up, because the next
+       call waits for the same row of refreshes. */
+    while (now.QuadPart < end) {
+      Sleep(DWORD(((end - now.QuadPart) * 1000 + frequency.QuadPart - 1) / frequency.QuadPart));
+      QueryPerformanceCounter(&now);
+    }
+    return S_OK;
+  }
 
   HRESULT
   STDMETHODCALLTYPE
@@ -639,6 +669,7 @@ private:
   WMTDisplayDescription native_desc_;
   DxgiOptions &options_;
   DXMTGammaRamp gamma_ramp_;
+  LARGE_INTEGER first_refresh_;
 };
 
 Com<IDXGIOutput> CreateOutput(IMTLDXGIAdapter *pAadapter, HMONITOR monitor, DxgiOptions &options) {
