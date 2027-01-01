@@ -151,7 +151,6 @@ public:
           float(i) / float(DXMT_GAMMA_CP_COUNT - 1);
     }
     gamma_ramp_.version = 0;
-    QueryPerformanceCounter(&first_refresh_);
   }
 
   ~MTLDXGIOutputImpl() {}
@@ -282,9 +281,10 @@ public:
   STDMETHODCALLTYPE
   WaitForVBlank() final {
     /* Nothing tells this side when the display refreshes, so the refreshes are counted from the
-       making of this object. Their rate is right, which is what a program that paces itself by this
-       call needs; the moment within a refresh is not. Below 24 the driver gives no rate: 0 and 1
-       stand for a default. */
+       zero of the counter. Their rate is right, which is what a program that paces itself by this
+       call needs; the moment within a refresh is not. The row is the same for every object,
+       because many programs ask for a new one in each frame. Below 24 the driver gives no rate: 0
+       and 1 stand for a default. */
     uint64_t numerator = 60, denominator = 1;
     wsi::WsiMode mode = {};
     if (wsi::getCurrentDisplayMode(monitor_, &mode) && mode.refreshRate.denominator &&
@@ -296,10 +296,12 @@ public:
     LARGE_INTEGER frequency, now;
     QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&now);
-    /* The refresh with the number n is at n * ticks / numerator. */
+    /* After each row of ticks, which has as many refreshes as the numerator says, the count begins
+       again. That keeps the products small however long the system runs. */
     const uint64_t ticks = uint64_t(frequency.QuadPart) * denominator;
-    const uint64_t next = uint64_t(now.QuadPart - first_refresh_.QuadPart) * numerator / ticks + 1;
-    const int64_t end = first_refresh_.QuadPart + int64_t((next * ticks + numerator - 1) / numerator);
+    const uint64_t since = uint64_t(now.QuadPart) % ticks;
+    const uint64_t next = since * numerator / ticks + 1;
+    const int64_t end = now.QuadPart + int64_t((next * ticks + numerator - 1) / numerator - since);
     /* Sleep() takes whole milliseconds. What it sleeps too long does not add up, because the next
        call waits for the same row of refreshes. */
     while (now.QuadPart < end) {
@@ -670,7 +672,6 @@ private:
   WMTDisplayDescription native_desc_;
   DxgiOptions &options_;
   DXMTGammaRamp gamma_ramp_;
-  LARGE_INTEGER first_refresh_;
 };
 
 Com<IDXGIOutput> CreateOutput(IMTLDXGIAdapter *pAadapter, HMONITOR monitor, DxgiOptions &options) {
