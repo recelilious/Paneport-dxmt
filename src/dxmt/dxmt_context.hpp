@@ -19,6 +19,8 @@
  *
  * Changed for Paneport on 2026-12-31: stream output goes on where it ended and stops at the end of the buffers, and
  * it is counted for DrawAuto and the queries. A clear knows its slice of a 3D texture.
+ *
+ * Changed for Paneport on 2027-01-01: a constant buffer is bound with the length of its range.
  */
 
 #pragma once
@@ -84,6 +86,7 @@ struct VertexBufferBinding {
 struct ConstantBufferBinding {
   Rc<Buffer> buffer;
   unsigned offset;
+  unsigned length; // of the range in bytes, which can reach past the end of the buffer
 };
 
 struct SamplerBinding {
@@ -449,19 +452,21 @@ public:
 
   template <PipelineStage stage>
   void
-  bindConstantBuffer(unsigned slot, unsigned offset, Rc<Buffer> &&buffer) {
+  bindConstantBuffer(unsigned slot, unsigned offset, unsigned length, Rc<Buffer> &&buffer) {
     unsigned idx = slot + 14 * unsigned(stage);
     auto &entry = cbuf_[idx];
     entry.offset = offset;
+    entry.length = length;
     entry.buffer = std::move(buffer);
   }
 
   template <PipelineStage stage>
   void
-  bindConstantBufferOffset(unsigned slot, unsigned offset) {
+  bindConstantBufferRange(unsigned slot, unsigned offset, unsigned length) {
     unsigned idx = slot + 14 * unsigned(stage);
     auto &entry = cbuf_[idx];
     entry.offset = offset;
+    entry.length = length;
   }
 
   template <PipelineStage stage>

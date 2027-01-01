@@ -1,4 +1,4 @@
-
+// Changed for Paneport on 2027-01-01: the table of constant buffers holds their lengths.
 #include "dxbc_converter.hpp"
 #include "nt/dxbc_binding_map.hpp"
 #include "shader_common.hpp"
@@ -28,7 +28,8 @@ public:
     if (Iter == ConstantBuffers.end())
       return {};
     auto Pointer = GetArgument(Builder, ConstantBufferTableIndex, Iter->second.arg_index);
-    return ConstantBufferDescriptor{Pointer, nullptr};
+    auto Rows = GetArgument(Builder, ConstantBufferTableIndex, Iter->second.arg_rows_index);
+    return ConstantBufferDescriptor{Pointer, nullptr, Builder.builder.CreateTrunc(Rows, Builder.getIntTy())};
   }
 
   virtual llvm::Optional<SamplerDescriptor>

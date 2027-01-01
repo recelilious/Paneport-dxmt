@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-31: the elements of one vertex buffer share what they are read with.
+// Changed for Paneport on 2027-01-01: the table of constant buffers holds their lengths.
 #pragma once
 
 #include <cstdint>
@@ -63,6 +64,7 @@ struct ConstantBufferInfo {
   ResourceRange range;
   uint32_t size_in_vec4;
   uint32_t arg_index;
+  uint32_t arg_rows_index;
 };
 struct SamplerInfo {
   ResourceRange range;

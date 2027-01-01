@@ -1,6 +1,8 @@
 // Changed for Paneport on 2026-12-23: a new version of the generated shaders, with upstream's fixes to them.
 // Changed for Paneport on 2026-12-31: a new version of the generated shaders, with other stream output and reads
 // of buffers whose elements are three numbers.
+// Changed for Paneport on 2027-01-01: a new version of the generated shaders, which know the length
+// of a constant buffer.
 #include "stddef.h"
 #include "stdint.h"
 #include "stdbool.h"
@@ -8,7 +10,7 @@
 #ifndef __AIRCONV_H
 #define __AIRCONV_H
 
-#define AIRCONV_VERSION 33
+#define AIRCONV_VERSION 34
 
 /**
 Set in the element count of a typed buffer whose elements are three 32-bit numbers. Most GPUs have no such format in
@@ -186,7 +188,7 @@ inline uint32_t
 GetArgumentIndex(SM50BindingType Type, uint32_t SM50BindingSlot) {
   switch (Type) {
   case SM50BindingType::ConstantBuffer:
-    return SM50BindingSlot;
+    return SM50BindingSlot * 2; // the address and the number of rows
   case SM50BindingType::Sampler:
     return SM50BindingSlot + 32;
   case SM50BindingType::SRV:

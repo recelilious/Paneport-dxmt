@@ -1086,10 +1086,13 @@ AIRCONV_API int SM50Initialize(
 
   for (auto &[range_id, cbv] : shader_info->cbufferMap) {
     // TODO: abstract SM 5.0 binding
+    auto attr_index = GetArgumentIndex(SM50BindingType::ConstantBuffer, range_id);
     cbv.arg_index = binding_table_cbuffer.DefineBuffer(
       "cb" + std::to_string(range_id), AddressSpace::constant,
-      MemoryAccess::read, msl_uint4,
-      GetArgumentIndex(SM50BindingType::ConstantBuffer, range_id)
+      MemoryAccess::read, msl_uint4, attr_index
+    );
+    cbv.arg_rows_index = binding_table_cbuffer.DefineInteger64(
+      "rows_cb" + std::to_string(range_id), attr_index + 1
     );
     sm50_shader->args_reflection_cbuffer.push_back({
       .Type = SM50BindingType::ConstantBuffer,

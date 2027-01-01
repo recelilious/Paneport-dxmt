@@ -19,6 +19,7 @@
 // Changed for Paneport on 2026-12-03: a present without a drawable is skipped.
 // Changed for Paneport on 2026-12-31: stream output goes on where it ended and stops at the end of the buffers.
 // Changed for Paneport on 2026-12-31: a clear of one slice of a 3D texture clears that slice.
+// Changed for Paneport on 2027-01-01: the table of constant buffers holds their lengths.
 #include "dxmt_context.hpp"
 #include "Metal.hpp"
 #include "dxmt_command_queue.hpp"
@@ -256,15 +257,21 @@ ArgumentEncodingContext::encodeConstantBuffers(const MTL_SHADER_REFLECTION *refl
     switch (arg.Type) {
     case SM50BindingType::ConstantBuffer: {
       auto &cbuf = cbuf_[slot];
-      if (!cbuf.buffer.ptr()) {
+      uint64_t valid_length = 0;
+      if (cbuf.buffer.ptr() && cbuf.buffer->length() > cbuf.offset)
+        valid_length = std::min<uint64_t>(cbuf.buffer->length() - cbuf.offset, cbuf.length);
+      /* The shaders read row 0 without a look at the length. */
+      if (!valid_length) {
         encoded_buffer[arg.StructurePtrOffset] = dummy_cbuffer_info_.gpu_address;
+        encoded_buffer[arg.StructurePtrOffset + 1] = dummy_cbuffer_info_.length >> 4;
         makeResident<stage, kind>(dummy_cbuffer_, GetResidencyMask<kind>(stage, true, false));
         continue;
       }
       auto argbuf = cbuf.buffer;
-      auto valid_length = argbuf->length() > cbuf.offset ? argbuf->length() - cbuf.offset : 0;
       auto [argbuf_alloc, argbuf_offset] = access<stage>(argbuf, cbuf.offset, valid_length, ResourceAccess::Read);
       encoded_buffer[arg.StructurePtrOffset] = argbuf_alloc->gpuAddress() + argbuf_offset + cbuf.offset;
+      /* Rounded up, because nothing stops a buffer whose last row is not whole. */
+      encoded_buffer[arg.StructurePtrOffset + 1] = (valid_length + 15) >> 4;
       makeResident<stage, kind>(argbuf.ptr());
       break;
     }

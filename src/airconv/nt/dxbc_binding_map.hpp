@@ -1,3 +1,4 @@
+// Changed for Paneport on 2027-01-01: a constant buffer has a length.
 #pragma once
 
 #include "air_builder.hpp"
@@ -8,6 +9,8 @@ namespace dxmt::dxbc {
 struct ConstantBufferDescriptor {
   llvm::Value *Pointer;
   llvm::Value *Metadata; // may be null
+  /** How many rows of four numbers can be read, never 0. May be null: nothing checks it then. */
+  llvm::Value *Rows = nullptr;
 };
 
 struct SamplerDescriptor {

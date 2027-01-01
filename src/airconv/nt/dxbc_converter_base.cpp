@@ -20,6 +20,7 @@
  * level of detail bias of a sampler counts for samples with gradients and for the calculated level too. A typed buffer
  * can have elements of three numbers.
  * Changed for Paneport on 2027-01-01: a gather takes offsets from -32 to 31, also when the shader computes them.
+ * Constants past the end of what is bound are 0.
  */
 
 #include "dxbc_converter_base.hpp"
@@ -80,17 +81,34 @@ Converter::LoadOperand(const SrcOperandConstantBuffer &SrcOp, mask_t Mask) {
   if (!descriptor)
     return ApplySrcModifier(SrcOp._, llvm::ConstantAggregateZero::get(air.getIntTy(4)), Mask);
   auto Handle = descriptor->Pointer;
+  auto Row = LoadOperandIndex(SrcOp.regindex);
+
+  /* Direct3D gives 0 for a row that is not bound. Row 0 always is: where nothing is bound, the
+     table names a buffer of zeros. */
+  llvm::Value *IsBound = nullptr;
+  auto ConstRow = llvm::dyn_cast<llvm::ConstantInt>(Row);
+  if (descriptor->Rows && !(ConstRow && ConstRow->isZero())) {
+    IsBound = ir.CreateICmpULT(Row, descriptor->Rows);
+    /* A computed row can be so far away that no memory is there. A fixed one is at most 64 KiB
+       away, and its address stays fixed, so that the compiler of Metal can still join the reads of
+       neighbors. */
+    if (!ConstRow)
+      Row = ir.CreateSelect(IsBound, Row, ir.getInt32(0));
+  }
+  auto ZeroUnlessBound = [&](llvm::Value *Value) -> llvm::Value * {
+    return IsBound ? ir.CreateSelect(IsBound, Value, llvm::Constant::getNullValue(Value->getType())) : Value;
+  };
 
   if (auto Comp = ComponentFromScalarMask(Mask, SrcOp._.swizzle); Comp >= 0) {
     auto TyInt = air.getIntTy();
-    auto Ptr = ir.CreateGEP(air.getIntTy(4), Handle, {LoadOperandIndex(SrcOp.regindex), ir.getInt32(Comp)});
-    auto ValueInt = ir.CreateLoad(TyInt, Ptr);
+    auto Ptr = ir.CreateGEP(air.getIntTy(4), Handle, {Row, ir.getInt32(Comp)});
+    auto ValueInt = ZeroUnlessBound(ir.CreateLoad(TyInt, Ptr));
     return ApplySrcModifier(SrcOp._, ValueInt, Mask);
   }
 
   auto TyIntVec4 = air.getIntTy(4);
-  auto Ptr = ir.CreateGEP(TyIntVec4, Handle, {LoadOperandIndex(SrcOp.regindex)});
-  auto ValueIntVec4 = ir.CreateLoad(TyIntVec4, Ptr);
+  auto Ptr = ir.CreateGEP(TyIntVec4, Handle, {Row});
+  auto ValueIntVec4 = ZeroUnlessBound(ir.CreateLoad(TyIntVec4, Ptr));
   return ApplySrcModifier(SrcOp._, ValueIntVec4, Mask);
 }
 

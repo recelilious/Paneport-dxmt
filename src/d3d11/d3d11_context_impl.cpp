@@ -35,6 +35,7 @@
  * stand for.
  *
  * Changed for Paneport on 2027-01-01: a rasterizer state is told whether the depth has 24 bits.
+ * Constant buffers are bound with the length of their range.
  */
 
 #include "Metal.hpp"
@@ -3399,7 +3400,7 @@ public:
 
     if (reflection->NumConstantBuffers && dirty_cbuffer) {
       auto ConstantBufferCount = reflection->NumConstantBuffers;
-      auto offset = PreAllocateArgumentBuffer(ConstantBufferCount << 3, 32);
+      auto offset = PreAllocateArgumentBuffer(ConstantBufferCount << 4 /* an address and a length */, 32);
       EmitST([=, cb = managed_shader->constant_buffers_info()](ArgumentEncodingContext &enc) {
         enc.encodeConstantBuffers<stage, kind>(reflection, cb, offset);
       });
@@ -3558,29 +3559,28 @@ public:
         bool replaced = false;
         auto &entry = ShaderStage.ConstantBuffers.bind(slot, {pConstantBuffer}, replaced);
         if (!replaced) {
-          if (first_constant != entry.FirstConstant) {
+          if (first_constant != entry.FirstConstant || num_constants != entry.NumConstants) {
             ShaderStage.ConstantBuffers.set_dirty(slot);
             entry.FirstConstant = first_constant;
-            EmitST([=, offset = entry.FirstConstant
-                                << 4](ArgumentEncodingContext &enc) mutable {
-              enc.bindConstantBufferOffset<Stage>(slot, offset);
-            });
-          }
-          if (num_constants != entry.NumConstants) {
-            ShaderStage.ConstantBuffers.set_dirty(slot);
             entry.NumConstants = num_constants;
+            EmitST([=, offset = entry.FirstConstant << 4,
+                    length = entry.NumConstants << 4](ArgumentEncodingContext &enc) mutable {
+              enc.bindConstantBufferRange<Stage>(slot, offset, length);
+            });
           }
           continue;
         }
         entry.FirstConstant = first_constant;
         entry.NumConstants = num_constants;
         entry.Buffer = GetResourceCommon(pConstantBuffer);
-        EmitST([=, buffer = entry.Buffer->buffer(), offset = entry.FirstConstant << 4](ArgumentEncodingContext &enc
-             ) mutable { enc.bindConstantBuffer<Stage>(slot, offset, forward_rc(buffer)); });
+        EmitST([=, buffer = entry.Buffer->buffer(), offset = entry.FirstConstant << 4,
+                length = entry.NumConstants << 4](ArgumentEncodingContext &enc) mutable {
+          enc.bindConstantBuffer<Stage>(slot, offset, length, forward_rc(buffer));
+        });
       } else {
         // BIND NULL
         if (ShaderStage.ConstantBuffers.unbind(slot)) {
-          EmitST([=](ArgumentEncodingContext &enc) { enc.bindConstantBuffer<Stage>(slot, 0, {}); });
+          EmitST([=](ArgumentEncodingContext &enc) { enc.bindConstantBuffer<Stage>(slot, 0, 0, {}); });
         }
       }
     }
@@ -5273,8 +5273,10 @@ public:
   void RestoreEncodingContextStageState() {
       auto &ShaderStage = state_.ShaderStages[Stage];
       for (const auto &[slot, entry] : ShaderStage.ConstantBuffers) {
-        EmitST([=, buffer = entry.Buffer->buffer(), offset = entry.FirstConstant << 4](ArgumentEncodingContext &enc
-             ) mutable { enc.bindConstantBuffer<Stage>(slot, offset, forward_rc(buffer)); });
+        EmitST([=, buffer = entry.Buffer->buffer(), offset = entry.FirstConstant << 4,
+                length = entry.NumConstants << 4](ArgumentEncodingContext &enc) mutable {
+          enc.bindConstantBuffer<Stage>(slot, offset, length, forward_rc(buffer));
+        });
       }
       for (const auto &[slot, entry] : ShaderStage.Samplers) {
         EmitST([=, sampler = entry.Sampler->sampler()](ArgumentEncodingContext &enc) mutable {
