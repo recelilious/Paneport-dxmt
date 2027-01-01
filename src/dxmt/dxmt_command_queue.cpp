@@ -1,5 +1,5 @@
 // Changed for Paneport on 2026-12-24: the finish thread logs how long the GPU worked.
-// Changed for Paneport on 2027-01-01: the encode thread can be ended before the device's own parts.
+// Changed for Paneport on 2027-01-01: the queue can be finished before the device's own parts go.
 /*
  * Copyright 2026 Feifan He for CodeWeavers
  * Copyright 2026 Marc-Aurel Zent for CodeWeavers
@@ -95,7 +95,7 @@ CommandQueue::~CommandQueue() {
 }
 
 void
-CommandQueue::FinishEncoding() {
+CommandQueue::Finish() {
   auto end = ready_for_encode.load();
   encode_end.store(end);
   ready_for_encode.store(end + 1);
@@ -103,6 +103,12 @@ CommandQueue::FinishEncoding() {
   // Joining also returns when the end of the process has ended the thread, which no fence would.
   encodeThread.join();
   ready_for_encode.store(end);
+  // Until then, the GPU uses memory that goes with the allocators of this queue.
+  if (!this_thread::isInModuleDetachment())
+    cpu_coherent.wait(end - 1);
+  // The chunk that was never committed may hold command lists, which belong to the device.
+  for (auto &chunk : chunks)
+    chunk.reset();
 }
 
 void

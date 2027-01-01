@@ -17,6 +17,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-31: a shared texture is made as an ordinary one where the system shares none.
+ * Changed for Paneport on 2027-01-01: a shared texture can outlive its device.
  */
 
 #include "com/com_pointer.hpp"
@@ -40,6 +41,7 @@ private:
   float min_lod = 0.0;
   D3DKMT_HANDLE local_kmt_ = 0;
   D3DKMT_HANDLE global_kmt_ = 0;
+  D3DKMT_HANDLE device_kmt_ = 0; // kept, as the device may go before this texture
 
   using SRVBase =
       TResourceViewBase<tag_shader_resource_view<DeviceTexture<tag_texture>>>;
@@ -152,7 +154,7 @@ public:
       Rc<KeyedMutex> && keyed_mutex, MTLD3D11Device *pDevice
   ) :
       TResourceBase<tag_texture, IMTLMinLODClampable>(*pDesc, pDevice),
-      local_kmt_(localHandle), global_kmt_(globalHandle) {
+      local_kmt_(localHandle), global_kmt_(globalHandle), device_kmt_(pDevice->GetLocalD3DKMT()) {
         this->texture_ = std::move(u_texture);
         this->keyed_mutex_ = std::move(keyed_mutex);
       }
@@ -160,7 +162,7 @@ public:
   ~DeviceTexture() {
     if (local_kmt_) {
       D3DKMT_DESTROYALLOCATION destroy = {};
-      destroy.hDevice = this->m_parent->GetLocalD3DKMT();
+      destroy.hDevice = device_kmt_;
       destroy.hResource = local_kmt_;
       D3DKMTDestroyAllocation(&destroy);
     }

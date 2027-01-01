@@ -1,4 +1,4 @@
-// Changed for Paneport on 2027-01-01: the encode thread can be ended before the device's own parts.
+// Changed for Paneport on 2027-01-01: the queue can be finished before the device's own parts go.
 /*
  * Copyright 2026 Feifan He for CodeWeavers
  * Copyright 2026 Marc-Aurel Zent for CodeWeavers
@@ -252,10 +252,11 @@ public:
   void CommitCurrentChunk();
 
   /**
-  Encodes the chunks that were committed and ends the encode thread. What their commands point to, such as pipelines,
-  must live until this returns. Nothing may be committed afterwards.
+  Encodes the chunks that were committed, ends the encode thread and waits for the GPU. The commands that were not
+  committed go. What the commands point to, such as pipelines and command lists, must live until this returns. Nothing
+  may be committed afterwards.
   */
-  void FinishEncoding();
+  void Finish();
 
   uint64_t CurrentFrameSeq() {
     return frame_count + 1;

@@ -3,6 +3,7 @@
 // Changed for Paneport on 2026-12-23: a window that covers only a part of the monitor is scaled in its own shape.
 // Changed for Paneport on 2026-12-24: ResizeBuffers keeps the buffer count that it is given.
 // Changed for Paneport on 2026-12-31: the present intervals keep their length after full screen.
+// Changed for Paneport on 2027-01-01: at the end of a process a swapchain waits for no thread that is gone.
 #include "d3d11_swapchain.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
@@ -222,7 +223,9 @@ public:
   };
 
   ~MTLD3D11SwapChain() {
-    device_context_->WaitUntilGPUIdle();
+    // At the end of a process the threads that this waits for are gone already.
+    if (!this_thread::isInModuleDetachment())
+      device_context_->WaitUntilGPUIdle();
     WMT::ReleaseMetalView(native_view_);
     native_view_ = {};
     CloseHandle(present_semaphore_);
