@@ -1,3 +1,4 @@
+// Changed for Paneport on 2027-01-01: a copy of a depth texture that can be read through views of other formats.
 #pragma once
 
 #include "Metal.hpp"
@@ -216,6 +217,8 @@ public:
   );
 
 private:
+  Rc<Texture> copyForViews(const Rc<Texture> &depth_stencil, uint32_t level, uint32_t slice);
+
   ArgumentEncodingContext &ctx_;
   WMT::Device device_;
   WMT::Reference<WMT::DepthStencilState> depth_stencil_state_;

@@ -1,6 +1,7 @@
 // Changed for Paneport on 2026-12-03: the library of DXMT's own Metal functions is part of the Unix side.
 // Changed for Paneport on 2026-12-24: a tile barrier also puts back that the draw has no pipeline.
-// Changed for Paneport on 2026-12-31: a note on what is not known of the stencil view of a depth copy.
+// Changed for Paneport on 2027-01-01: the stencil of a typed depth texture is read from a copy that Metal lets a view
+// of another format read.
 #include "dxmt_command.hpp"
 #include "Metal.hpp"
 #include "dxmt_context.hpp"
@@ -254,6 +255,41 @@ DepthStencilBlitContext::copyFromBuffer(
   ctx_.endPass();
 }
 
+Rc<Texture>
+DepthStencilBlitContext::copyForViews(const Rc<Texture> &depth_stencil, uint32_t level, uint32_t slice) {
+  WMTTextureInfo info = {};
+  info.pixel_format = depth_stencil->pixelFormat();
+  info.width = std::max(depth_stencil->width() >> level, 1u);
+  info.height = std::max(depth_stencil->height() >> level, 1u);
+  info.depth = 1;
+  info.array_length = 1;
+  info.type = WMTTextureType2D;
+  info.mipmap_level_count = 1;
+  info.sample_count = 1;
+  info.usage = WMTTextureUsageShaderRead | WMTTextureUsageRenderTarget | WMTTextureUsagePixelFormatView;
+  Rc<Texture> copy = new Texture(info, device_);
+  Flags<TextureAllocationFlag> flags;
+  flags.set(TextureAllocationFlag::GpuPrivate);
+  copy->rename(copy->allocate(flags));
+
+  ctx_.startBlitPass();
+  auto src = ctx_.access(depth_stencil, level, slice, ResourceAccess::Read);
+  auto dst = ctx_.access(copy, 0, 0, ResourceAccess::Write);
+  auto &cmd = ctx_.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_texture>();
+  cmd.type = WMTBlitCommandCopyFromTextureToTexture;
+  cmd.src = src;
+  cmd.src_slice = slice;
+  cmd.src_level = level;
+  cmd.src_origin = {0, 0, 0};
+  cmd.src_size = {info.width, info.height, 1};
+  cmd.dst = dst;
+  cmd.dst_slice = 0;
+  cmd.dst_level = 0;
+  cmd.dst_origin = {0, 0, 0};
+  ctx_.endPass();
+  return copy;
+}
+
 void
 DepthStencilBlitContext::copyFromTexture(
     const Rc<Texture> &depth_stencil, uint32_t level, uint32_t slice, const Rc<Buffer> &dst, uint64_t dst_offset,
@@ -274,22 +310,29 @@ DepthStencilBlitContext::copyFromTexture(
   default:
     return;
   }
+
+  Rc<Texture> source = depth_stencil;
+  if (!(depth_stencil->usage() & WMTTextureUsagePixelFormatView)) {
+    // The view that reads the stencil has another format, for which Metal wants this usage. A typed depth texture goes
+    // without it, because it can cost the compression of the GPU, and is copied to one that has it.
+    source = copyForViews(depth_stencil, level, slice);
+    level = 0;
+    slice = 0;
+  }
+
   view_desc.format = WMTPixelFormatDepth32Float_Stencil8;
   view_desc.firstMiplevel = level;
   view_desc.miplevelCount = 1;
   view_desc.firstArraySlice = slice;
   view_desc.arraySize = 1;
-  auto depth_view = depth_stencil->createView(view_desc);
+  auto depth_view = source->createView(view_desc);
 
   view_desc.format = WMTPixelFormatX32_Stencil8;
-  // Metal asks for the usage PixelFormatView for a view of another format, which a typed depth
-  // texture does not have. Not tried with Metal's validation layer whether this view needs it.
-  // The usage is not set for every depth buffer, as it may cost their compression.
-  auto stencil_view = depth_stencil->createView(view_desc);
+  auto stencil_view = source->createView(view_desc);
 
   ctx_.startComputePass(0);
-  auto tex_depth = ctx_.access(depth_stencil, depth_view, ResourceAccess::Read).texture;
-  auto tex_stencil = ctx_.access(depth_stencil, stencil_view, ResourceAccess::Read).texture;
+  auto tex_depth = ctx_.access(source, depth_view, ResourceAccess::Read).texture;
+  auto tex_stencil = ctx_.access(source, stencil_view, ResourceAccess::Read).texture;
   auto [dst_, dst_sub_offset] = ctx_.access(dst, dst_offset, dst_length, ResourceAccess::Write);
 
   auto &setpso = ctx_.encodeComputeCommand<wmtcmd_compute_setpso>();
@@ -322,8 +365,8 @@ DepthStencilBlitContext::copyFromTexture(
   setdesc.length = sizeof(desc);
   setdesc.index = 1;
 
-  auto width = depth_stencil->width(depth_view);
-  auto height = depth_stencil->height(depth_view);
+  auto width = source->width(depth_view);
+  auto height = source->height(depth_view);
   auto &dispatch = ctx_.encodeComputeCommand<wmtcmd_compute_dispatch>();
   dispatch.type = WMTComputeCommandDispatchThreads;
   dispatch.size = {width, height, 1};
