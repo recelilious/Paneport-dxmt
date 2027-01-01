@@ -16,6 +16,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-31: a depth stencil state writes no plane that the view shows as read-only.
+ * Changed for Paneport on 2027-01-01: a constant depth bias on 24-bit depth is the same at every
+ * depth.
  */
 
 
@@ -434,7 +436,7 @@ public:
     *pDesc = desc_;
   }
 
-  void SetupRasterizerState(wmtcmd_render_setrasterizerstate& cmd) {
+  void SetupRasterizerState(wmtcmd_render_setrasterizerstate& cmd, bool unorm24_depth) {
 
     cmd.fill_mode = desc_.FillMode == D3D11_FILL_SOLID ? WMTTriangleFillModeFill : WMTTriangleFillModeLines;
 
@@ -456,6 +458,21 @@ public:
     cmd.depth_bias = desc_.DepthBias;
     cmd.scole_scale = desc_.SlopeScaledDepthBias;
     cmd.depth_bias_clamp = desc_.DepthBiasClamp;
+
+    if (unorm24_depth && desc_.DepthBias && desc_.SlopeScaledDepthBias == 0.0f) {
+      /* One unit is 2^-24 at every depth there. Metal keeps this depth as floats, where a unit
+         shrinks with the depth. Its clamp does not: with a bias that is far too large, the clamp
+         alone is what is added. A state with a slope keeps the float rule, because the clamp would
+         limit the slope's part too. */
+      float bias = float(desc_.DepthBias) / float(1 << 24);
+      if (desc_.DepthBiasClamp > 0.0f)
+        bias = std::min(bias, desc_.DepthBiasClamp);
+      else if (desc_.DepthBiasClamp < 0.0f)
+        bias = std::max(bias, desc_.DepthBiasClamp);
+      /* Large enough down to a depth of 2^-41, and small enough to stay finite. */
+      cmd.depth_bias = bias < 0.0f ? -0x1p64f : 0x1p64f;
+      cmd.depth_bias_clamp = bias;
+    }
 
     cmd.winding = desc_.FrontCounterClockwise ? WMTWindingCounterClockwise: WMTWindingClockwise;
 

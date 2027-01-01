@@ -33,6 +33,8 @@
  * clears that slice. A read-only depth stencil view is not written. A depth buffer of a typed format is not updated, as
  * before. ClearUnorderedAccessViewUint writes the bits of formats that are not whole numbers as the color that they
  * stand for.
+ *
+ * Changed for Paneport on 2027-01-01: a rasterizer state is told whether the depth has 24 bits.
  */
 
 #include "Metal.hpp"
@@ -5084,10 +5086,17 @@ public:
     if (dirty_state.any(DirtyState::RasterizerState)) {
       IMTLD3D11RasterizerState *state =
           state_.Rasterizer.RasterizerState ? state_.Rasterizer.RasterizerState : default_rasterizer_state;
-      EmitST([state](ArgumentEncodingContext& enc) {
+      // A new depth buffer starts a new pass, which makes this state dirty again
+      bool unorm24_depth = false;
+      if (state_.OutputMerger.DSV) {
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsv_desc;
+        state_.OutputMerger.DSV->GetDesc(&dsv_desc);
+        unorm24_depth = dsv_desc.Format == DXGI_FORMAT_D24_UNORM_S8_UINT;
+      }
+      EmitST([state, unorm24_depth](ArgumentEncodingContext& enc) {
         auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setrasterizerstate>();
         cmd.type = WMTRenderCommandSetRasterizerState;
-        state->SetupRasterizerState(cmd);
+        state->SetupRasterizerState(cmd, unorm24_depth);
       });
     }
     if (dirty_state.any(DirtyState::BlendFactorAndStencilRef)) {
