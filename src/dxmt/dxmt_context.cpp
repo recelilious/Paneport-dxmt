@@ -260,7 +260,8 @@ ArgumentEncodingContext::encodeConstantBuffers(const MTL_SHADER_REFLECTION *refl
       uint64_t valid_length = 0;
       if (cbuf.buffer.ptr() && cbuf.buffer->length() > cbuf.offset)
         valid_length = std::min<uint64_t>(cbuf.buffer->length() - cbuf.offset, cbuf.length);
-      /* The shaders read row 0 without a look at the length. */
+      /* The low half of the second number says how many rows can be read, the high half which row is
+         zeros, for a computed row past the end. The shaders read row 0 without a look at either. */
       if (!valid_length) {
         encoded_buffer[arg.StructurePtrOffset] = dummy_cbuffer_info_.gpu_address;
         encoded_buffer[arg.StructurePtrOffset + 1] = dummy_cbuffer_info_.length >> 4;
@@ -270,8 +271,12 @@ ArgumentEncodingContext::encodeConstantBuffers(const MTL_SHADER_REFLECTION *refl
       auto argbuf = cbuf.buffer;
       auto [argbuf_alloc, argbuf_offset] = access<stage>(argbuf, cbuf.offset, valid_length, ResourceAccess::Read);
       encoded_buffer[arg.StructurePtrOffset] = argbuf_alloc->gpuAddress() + argbuf_offset + cbuf.offset;
-      /* Rounded up, because nothing stops a buffer whose last row is not whole. */
-      encoded_buffer[arg.StructurePtrOffset + 1] = (valid_length + 15) >> 4;
+      /* Rounded up, because nothing stops a buffer whose last row is not whole. The zeros lie behind
+         the end of the buffer, also where only a range of it is bound. A buffer that was not made for
+         constants has none, and row 0 stands in. */
+      const uint64_t rows = (valid_length + 15) >> 4;
+      const uint64_t zero_row = argbuf->hasZerosBehind() ? (argbuf->length() - cbuf.offset + 15) >> 4 : 0;
+      encoded_buffer[arg.StructurePtrOffset + 1] = rows | (zero_row << 32);
       makeResident<stage, kind>(argbuf.ptr());
       break;
     }

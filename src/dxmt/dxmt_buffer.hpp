@@ -17,6 +17,7 @@
  */
 
 // Changed for Paneport on 2026-12-31: a buffer keeps the place up to which stream output has filled it.
+// Changed for Paneport on 2027-01-01: a buffer can have zeros behind its end.
 #pragma once
 
 #include "Metal.hpp"
@@ -154,6 +155,7 @@ private:
       uint64_t heap_offset
   );
   void free();
+  void clearBehind(uint64_t length) noexcept;
 
   BufferAllocation(const BufferAllocation &) = delete;
   BufferAllocation(BufferAllocation &&) = delete;
@@ -189,7 +191,13 @@ public:
 
   Rc<BufferAllocation> rename(Rc<BufferAllocation> &&newAllocation);
 
-  Buffer(uint64_t length, WMT::Device device) : length_(length), device_(device) {}
+  Buffer(uint64_t length, WMT::Device device) : Buffer(length, length, device) {}
+
+  /** \param allocated_length what each allocation has at least. Zeros lie behind the length, and nothing writes there */
+  Buffer(uint64_t length, uint64_t allocated_length, WMT::Device device) :
+      length_(length),
+      allocated_length_(allocated_length),
+      device_(device) {}
 
   WMT::Texture view(BufferViewKey key);
   WMT::Texture view(BufferViewKey key, BufferAllocation *allocation);
@@ -203,6 +211,11 @@ public:
   constexpr uint64_t
   length() {
     return length_;
+  };
+
+  constexpr bool
+  hasZerosBehind() const {
+    return allocated_length_ > length_;
   };
 
   /**
@@ -219,6 +232,7 @@ private:
   void prepareAllocationViews(BufferAllocation *allocation);
 
   uint64_t length_;
+  uint64_t allocated_length_;
 
   Rc<BufferAllocation> current_;
   uint32_t version_ = 0;

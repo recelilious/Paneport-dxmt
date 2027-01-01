@@ -90,12 +90,16 @@ Converter::LoadOperand(const SrcOperandConstantBuffer &SrcOp, mask_t Mask) {
   llvm::Value *IsBound = nullptr;
   auto ConstRow = llvm::dyn_cast<llvm::ConstantInt>(Row);
   if (air.checksConstantRange() && descriptor->Rows && !(ConstRow && ConstRow->isZero())) {
-    IsBound = ir.CreateICmpULT(Row, descriptor->Rows);
-    /* A computed row can be so far away that no memory is there. A fixed one is at most 64 KiB
-       away, and its address stays fixed, so that the compiler of Metal can still join the reads of
-       neighbors. */
-    if (!ConstRow)
-      Row = ir.CreateSelect(IsBound, Row, ir.getInt32(0));
+    auto IsInRange = ir.CreateICmpULT(Row, descriptor->Rows);
+    /* A fixed row is at most 64 KiB away, and its address stays fixed, so that the compiler of Metal
+       can still move its read, with the choice behind it, out of the work for each vertex or pixel.
+       A computed row can be so far away that no memory is there, and its read stays in that work.
+       There a choice between two rows is one step, and one for each number that is read is four
+       more, so the row of zeros takes the place of a row past the end. */
+    if (ConstRow)
+      IsBound = IsInRange;
+    else
+      Row = ir.CreateSelect(IsInRange, Row, descriptor->ZeroRow);
   }
   auto ZeroUnlessBound = [&](llvm::Value *Value) -> llvm::Value * {
     return IsBound ? ir.CreateSelect(IsBound, Value, llvm::Constant::getNullValue(Value->getType())) : Value;

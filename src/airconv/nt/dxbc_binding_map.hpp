@@ -1,4 +1,4 @@
-// Changed for Paneport on 2027-01-01: a constant buffer has a length.
+// Changed for Paneport on 2027-01-01: a constant buffer has a length and a row of zeros.
 #pragma once
 
 #include "air_builder.hpp"
@@ -11,6 +11,8 @@ struct ConstantBufferDescriptor {
   llvm::Value *Metadata; // may be null
   /** How many rows of four numbers can be read, never 0. May be null: nothing checks it then. */
   llvm::Value *Rows = nullptr;
+  /** A row of zeros that can always be read. Not null where Rows is not. */
+  llvm::Value *ZeroRow = nullptr;
 };
 
 struct SamplerDescriptor {

@@ -1,4 +1,4 @@
-// Changed for Paneport on 2027-01-01: the table of constant buffers holds their lengths.
+// Changed for Paneport on 2027-01-01: the table of constant buffers holds their lengths and where a row of zeros is.
 #include "dxbc_converter.hpp"
 #include "nt/dxbc_binding_map.hpp"
 #include "shader_common.hpp"
@@ -29,7 +29,11 @@ public:
       return {};
     auto Pointer = GetArgument(Builder, ConstantBufferTableIndex, Iter->second.arg_index);
     auto Rows = GetArgument(Builder, ConstantBufferTableIndex, Iter->second.arg_rows_index);
-    return ConstantBufferDescriptor{Pointer, nullptr, Builder.builder.CreateTrunc(Rows, Builder.getIntTy())};
+    auto ZeroRow = Builder.builder.CreateLShr(Rows, 32);
+    return ConstantBufferDescriptor{
+        Pointer, nullptr, Builder.builder.CreateTrunc(Rows, Builder.getIntTy()),
+        Builder.builder.CreateTrunc(ZeroRow, Builder.getIntTy())
+    };
   }
 
   virtual llvm::Optional<SamplerDescriptor>

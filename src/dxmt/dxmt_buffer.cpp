@@ -17,6 +17,7 @@
  */
 
 // Changed for Paneport on 2026-12-22: the memory that a buffer shares with the CPU fills whole pages.
+// Changed for Paneport on 2027-01-01: a buffer can have zeros behind its end.
 #include "dxmt_buffer.hpp"
 #include "dxmt_format.hpp"
 #include "thread.hpp"
@@ -24,6 +25,7 @@
 #include "util_math.hpp"
 #include "wsi_platform.hpp"
 #include <cassert>
+#include <cstring>
 #include <mutex>
 
 namespace dxmt {
@@ -79,6 +81,16 @@ BufferAllocation::free() {
     placed_buffer = nullptr;
   }
   delete this;
+}
+
+/* Metal clears each buffer that it makes, but not memory that it is given. */
+void
+BufferAllocation::clearBehind(uint64_t length) noexcept {
+  if (!placed_buffer)
+    return;
+  // Nothing is written yet, so a page of several parts is cleared from its start.
+  const uint64_t start = suballocation_count_ > 1 ? 0 : length;
+  std::memset(static_cast<char *>(placed_buffer) + start, 0, info_.length - start);
 }
 
 WMT::Texture
@@ -184,9 +196,12 @@ Buffer::allocate(Flags<BufferAllocationFlag> flags) {
   }
   WMTBufferInfo info;
   info.memory.set(0);
-  info.length = length_;
+  info.length = allocated_length_;
   info.options = options;
-  return new BufferAllocation(device_, info, flags);
+  Rc<BufferAllocation> allocation = new BufferAllocation(device_, info, flags);
+  if (hasZerosBehind())
+    allocation->clearBehind(length_);
+  return allocation;
 };
 
 Rc<BufferAllocation>
