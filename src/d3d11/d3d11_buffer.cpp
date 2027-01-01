@@ -1,6 +1,6 @@
 // Changed for Paneport on 2026-12-31: a shader resource view can have elements of three numbers.
 // Changed for Paneport on 2027-01-01: many updates of one default constant buffer share pages of
-// memory.
+// memory, and a row of zeros lies behind each constant buffer.
 /*
  * Copyright 2026 Feifan He for CodeWeavers
  *
@@ -87,7 +87,11 @@ private:
 public:
   D3D11Buffer(const tag_buffer::DESC1 *pDesc, const D3D11_SUBRESOURCE_DATA *pInitialData, MTLD3D11Device *device) :
       TResourceBase<tag_buffer>(*pDesc, device) {
-    buffer_ = new Buffer(pDesc->ByteWidth, device->GetMTLDevice());
+    // A shader that computes a row past the end of a constant buffer reads the row of zeros there.
+    const uint64_t allocated_length = pDesc->BindFlags & D3D11_BIND_CONSTANT_BUFFER
+                                          ? align<uint64_t>(pDesc->ByteWidth, 16) + 16
+                                          : pDesc->ByteWidth;
+    buffer_ = new Buffer(pDesc->ByteWidth, allocated_length, device->GetMTLDevice());
     Flags<BufferAllocationFlag> flags;
     if (!m_parent->IsTraced() && pDesc->Usage == D3D11_USAGE_DYNAMIC)
       flags.set(BufferAllocationFlag::CpuWriteCombined);
@@ -123,7 +127,7 @@ public:
       // slow.
       const bool may_share_pages = pDesc->Usage == D3D11_USAGE_DEFAULT &&
                                    (pDesc->BindFlags & D3D11_BIND_CONSTANT_BUFFER) &&
-                                   pDesc->ByteWidth <= DXMT_PAGE_SIZE / 2;
+                                   allocated_length <= DXMT_PAGE_SIZE / 2;
       dynamic_ = new DynamicBuffer(buffer_.ptr(), flags, may_share_pages);
     }
   }
