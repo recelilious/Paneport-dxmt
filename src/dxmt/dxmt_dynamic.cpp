@@ -2,19 +2,26 @@
 // pages, and the immediate context writes nothing into the memory of a command list.
 #include "dxmt_dynamic.hpp"
 #include "dxmt_texture.hpp"
+#include <algorithm>
 
 namespace dxmt {
 
-/* A buffer that is written once in a frame needs fewer than this, one for each frame on the way
-   and the current one. So it never takes a page, of which a game with thousands of such buffers
-   would need thousands. */
-constexpr uint32_t kSingleAllocationsBeforePages = 16;
+/* A buffer takes pages only after its single allocations have filled about one page, and no fewer
+   than 16 of them. A game can have thousands of constant buffers that it writes a few times in a
+   frame, and each command list takes an allocation of its own. Pages for all of them would take
+   many times the memory. */
+static uint32_t
+singleAllocationsBeforePages(uint64_t length) {
+  // a single allocation has at least 256 bytes
+  return std::max<uint32_t>(DXMT_PAGE_SIZE / std::max<uint64_t>(length, 256), 16);
+}
 
 DynamicBuffer::DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags, bool may_share_pages) :
     buffer(buffer),
     flags_(flags),
     name_(buffer->current()),
-    may_share_pages_(may_share_pages) {}
+    may_share_pages_(may_share_pages),
+    single_allocations_left_(singleAllocationsBeforePages(buffer->length())) {}
 
 void
 DynamicBuffer::incRef() {
@@ -30,7 +37,7 @@ DynamicBuffer::decRef() {
 Rc<BufferAllocation>
 DynamicBuffer::allocate(uint64_t coherent_seq_id) {
   std::lock_guard<dxmt::mutex> lock(mutex_);
-  const bool share_pages = may_share_pages_ && single_allocations_ >= kSingleAllocationsBeforePages;
+  const bool share_pages = may_share_pages_ && !single_allocations_left_;
   Rc<BufferAllocation> ret;
   while (!fifo.empty() && fifo.front().will_free_at <= coherent_seq_id) {
     ret = std::move(fifo.front().allocation);
@@ -42,8 +49,8 @@ DynamicBuffer::allocate(uint64_t coherent_seq_id) {
   auto flags = flags_;
   if (share_pages)
     flags.set(BufferAllocationFlag::SuballocateFromOnePage);
-  else
-    single_allocations_++;
+  else if (single_allocations_left_)
+    single_allocations_left_--;
   return buffer->allocate(flags);
 }
 

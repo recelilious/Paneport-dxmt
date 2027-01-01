@@ -57,7 +57,7 @@ private:
   uint32_t name_suballocation_ = 0;
   bool owned_by_command_list_ = false;
   const bool may_share_pages_;
-  uint32_t single_allocations_ = 0;
+  uint32_t single_allocations_left_;
 };
 
 class DynamicLinearTexture {
