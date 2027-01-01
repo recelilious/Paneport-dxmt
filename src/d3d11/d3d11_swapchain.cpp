@@ -5,6 +5,7 @@
 // Changed for Paneport on 2026-12-31: the present intervals keep their length after full screen.
 // Changed for Paneport on 2027-01-01: at the end of a process a swapchain waits for no thread that is gone.
 // Changed for Paneport on 2027-01-01: full screen in the float format.
+// Changed for Paneport on 2027-01-01: ResizeBuffers takes new flags.
 #include "d3d11_swapchain.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
@@ -507,6 +508,11 @@ public:
   STDMETHODCALLTYPE
   ResizeBuffers(UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT Format,
                 UINT flags) final {
+    /* A chain keeps these two for its whole life. Windows refuses the call and changes nothing. */
+    if ((flags ^ desc_.Flags) &
+        (DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))
+      return E_INVALIDARG;
+    desc_.Flags = flags;
     /* The count is kept for GetDesc alone. There is one back buffer whatever it says. 0 keeps the count. */
     if (BufferCount)
       desc_.BufferCount = BufferCount;
