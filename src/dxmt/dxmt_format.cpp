@@ -1,5 +1,5 @@
 // Changed for Paneport on 2026-12-31: typed formats of depth with stencil have a linear layout for staging textures.
-// Changed for Paneport on 2026-12-31: the colors that a format stores as given bits.
+// Changed for Paneport on 2026-12-31 and 2027-01-01: the colors that a format stores as given bits.
 #include "ftl.hpp"
 #include "dxmt_format.hpp"
 #include "util_error.hpp"
@@ -1329,9 +1329,9 @@ ColorFromHalf(uint32_t bits) {
   if (exponent == 0x1f)
     value = fraction ? NAN : INFINITY;
   else if (exponent)
-    value = std::ldexp(float(fraction | 0x400), int(exponent) - 25);
+    value = std::bit_cast<float>((exponent + 127 - 15) << 23 | fraction << 13);
   else
-    value = std::ldexp(float(fraction), -24);
+    value = float(fraction) * 0x1p-24f;
   return bits & 0x8000 ? -value : value;
 }
 
