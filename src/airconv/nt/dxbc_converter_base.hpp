@@ -17,6 +17,7 @@
  *
  * Changed for Paneport on 2026-12-31: helpers for atomics that must not run past the end of a view, and for the level
  * of detail bias of a sampler.
+ * Changed for Paneport on 2027-01-01: a helper for the offsets of a gather.
  */
 
 #pragma once
@@ -480,6 +481,8 @@ public:
   llvm::Value *ClampArrayIndex(llvm::Value *ShaderValue, llvm::Value *Metadata);
 
   llvm::Value *ScaleByLODBias(llvm::Value *Vector, llvm::Value *Bias);
+
+  void FitGatherOffset(const TextureResourceHandle &Tex, llvm::Value *&Coord, llvm::Value *&Offset);
 
   llvm::Value *GetSamplePos(llvm::Value *SampleCount, llvm::Value *Index);
 

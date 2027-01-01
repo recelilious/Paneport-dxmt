@@ -19,6 +19,7 @@
  * Changed for Paneport on 2026-12-31: atomics past the end of a view or on a counter that is not bound do nothing. The
  * level of detail bias of a sampler counts for samples with gradients and for the calculated level too. A typed buffer
  * can have elements of three numbers.
+ * Changed for Paneport on 2027-01-01: a gather takes offsets from -32 to 31, also when the shader computes them.
  */
 
 #include "dxbc_converter_base.hpp"
@@ -1958,6 +1959,40 @@ Converter::operator()(const InstSampleCompare &sample) {
   StoreOperand(sample.dst, MaskSwizzle(Value, GetMask(sample.dst), Tex->Swizzle));
 }
 
+/**
+Metal takes only offsets from -8 to 7 in a gather. Direct3D takes the low six bits of each number, which is -32 to 31.
+A constant that Metal takes stays an offset. Any other is added to the coordinate, in texels of the first mip, which is
+the one that a gather reads.
+*/
+void
+Converter::FitGatherOffset(const TextureResourceHandle &Tex, llvm::Value *&Coord, llvm::Value *&Offset) {
+  auto TyOffset = llvm::cast<llvm::FixedVectorType>(Offset->getType());
+  auto Unused = llvm::ConstantInt::get(TyOffset, 32 - 6);
+  Offset = ir.CreateAShr(ir.CreateShl(Offset, Unused), Unused);
+
+  if (auto Constant = llvm::dyn_cast<llvm::Constant>(Offset)) {
+    bool Fits = true;
+    for (unsigned Component = 0; Component < TyOffset->getNumElements(); Component++) {
+      auto Number = llvm::dyn_cast_or_null<llvm::ConstantInt>(Constant->getAggregateElement(Component));
+      Fits = Fits && Number && Number->getSExtValue() >= -8 && Number->getSExtValue() <= 7;
+    }
+    if (Fits)
+      return;
+  }
+
+  llvm::Value *Size = llvm::UndefValue::get(TyOffset);
+  Size = ir.CreateInsertElement(
+      Size, air.CreateTextureQuery(Tex.Texture, Tex.Handle, llvm::air::Texture::width, ir.getInt32(0)), (uint64_t)0
+  );
+  Size = ir.CreateInsertElement(
+      Size, air.CreateTextureQuery(Tex.Texture, Tex.Handle, llvm::air::Texture::height, ir.getInt32(0)), (uint64_t)1
+  );
+  Coord = ir.CreateFAdd(
+      Coord, ir.CreateFDiv(air.CreateConvertToFloat(Offset), air.CreateConvertToFloat(Size))
+  );
+  Offset = llvm::ConstantInt::get(TyOffset, 0);
+}
+
 void
 Converter::operator()(const InstGather &sample) {
   using namespace llvm::air;
@@ -1983,6 +2018,7 @@ Converter::operator()(const InstGather &sample) {
   case Texture::texture2d:
     Coord = LoadOperand(sample.src_address, kMaskVecXY);
     Offset = LoadOperand(sample.offset, kMaskVecXY);
+    FitGatherOffset(*Tex, Coord, Offset);
     break;
   case Texture::depth2d_array:
   case Texture::texture2d_array:
@@ -1990,6 +2026,7 @@ Converter::operator()(const InstGather &sample) {
     ArrayIndex = LoadOperand(sample.src_address, kMaskComponentZ);
     ArrayIndex = ClampArrayIndex(ArrayIndex, Tex->Metadata);
     Offset = LoadOperand(sample.offset, kMaskVecXY);
+    FitGatherOffset(*Tex, Coord, Offset);
     break;
   case Texture::texturecube:
   case Texture::depthcube:
@@ -2039,12 +2076,14 @@ Converter::operator()(const InstGatherCompare &sample) {
   case Texture::depth2d:
     Coord = LoadOperand(sample.src_address, kMaskVecXY);
     Offset = LoadOperand(sample.offset, kMaskVecXY);
+    FitGatherOffset(*Tex, Coord, Offset);
     break;
   case Texture::depth2d_array:
     Coord = LoadOperand(sample.src_address, kMaskVecXY);
     ArrayIndex = LoadOperand(sample.src_address, kMaskComponentZ);
     ArrayIndex = ClampArrayIndex(ArrayIndex, Tex->Metadata);
     Offset = LoadOperand(sample.offset, kMaskVecXY);
+    FitGatherOffset(*Tex, Coord, Offset);
     break;
   case Texture::depthcube:
     Coord = LoadOperand(sample.src_address, kMaskVecXYZ);
