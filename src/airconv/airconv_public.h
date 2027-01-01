@@ -3,6 +3,7 @@
 // of buffers whose elements are three numbers.
 // Changed for Paneport on 2027-01-01: a new version of the generated shaders, which know the length
 // of a constant buffer.
+// Changed for Paneport on 2027-01-01: a flag leaves out the check of that length.
 #include "stddef.h"
 #include "stdint.h"
 #include "stdbool.h"
@@ -248,6 +249,8 @@ enum SM50_SHADER_METAL_VERSION {
 enum SM50_SHADER_FLAG {
   SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO = 1 << 0,
   SM50_SHADER_FLAG_DEFUSE_FMA = 1 << 1,
+  /* A constant past the end of what is bound is not made 0. */
+  SM50_SHADER_FLAG_NO_CONSTANT_RANGE = 1 << 2,
 };
 
 struct SM50_SHADER_COMMON_DATA {

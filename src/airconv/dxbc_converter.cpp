@@ -1,6 +1,7 @@
 // Changed for Paneport on 2026-12-03: names iOS as the platform of the generated shaders there.
 // Changed for Paneport on 2026-12-31: finds the geometry shaders that only pass their triangle on, and rasterizes
 // the stream of a vertex shader with stream output when it is wanted.
+// Changed for Paneport on 2027-01-01: passes on whether reads of constants are checked.
 #include "dxbc_converter.hpp"
 #include "DXBCParser/BlobContainer.h"
 #include "DXBCParser/ShaderBinary.h"
@@ -391,6 +392,7 @@ llvm::Error convert_dxbc_pixel_shader(
       {
           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
+          .checkConstantRange = !(shader_flags & SM50_SHADER_FLAG_NO_CONSTANT_RANGE),
       },
       builder, nulldbg
   );
@@ -514,6 +516,7 @@ llvm::Error convert_dxbc_compute_shader(
       {
           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
+          .checkConstantRange = !(shader_flags & SM50_SHADER_FLAG_NO_CONSTANT_RANGE),
       },
       builder, nulldbg
   );
@@ -676,6 +679,7 @@ llvm::Error convert_dxbc_vertex_shader(
       {
           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
+          .checkConstantRange = !(shader_flags & SM50_SHADER_FLAG_NO_CONSTANT_RANGE),
       },
       builder, nulldbg
   );

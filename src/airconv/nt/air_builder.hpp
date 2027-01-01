@@ -1,3 +1,4 @@
+// Changed for Paneport on 2027-01-01: an option says whether reads of constants are checked.
 
 #pragma once
 
@@ -109,6 +110,7 @@ class AIRBuilderOptions {
 public:
   bool sampleNaNToZero = false;
   bool defuseFma = false;
+  bool checkConstantRange = true;
 };
 
 class AIRBuilder {
@@ -119,6 +121,12 @@ public:
       builder(ir_builder),
       debug(debug),
       options(options) {}
+
+  /* Whether a constant past the end of what is bound must be made 0. */
+  bool
+  checksConstantRange() const {
+    return options.checkConstantRange;
+  }
 
   /* Texture Operations */
 

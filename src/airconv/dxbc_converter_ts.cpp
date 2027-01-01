@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-23: the size of the tessellation payload and of its workload (upstream's fixes).
+// Changed for Paneport on 2027-01-01: passes on whether reads of constants are checked.
 #include "air_signature.hpp"
 #include "airconv_error.hpp"
 #include "dxbc_converter.hpp"
@@ -331,6 +332,7 @@ convert_dxbc_vertex_hull_shader(
       {
           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
+          .checkConstantRange = !(shader_flags & SM50_SHADER_FLAG_NO_CONSTANT_RANGE),
       },
       builder, nulldbg
   );
@@ -968,6 +970,7 @@ convert_dxbc_tesselator_domain_shader(
       {
           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
+          .checkConstantRange = !(shader_flags & SM50_SHADER_FLAG_NO_CONSTANT_RANGE),
       },
       builder, nulldbg
   );

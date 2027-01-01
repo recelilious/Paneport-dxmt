@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-31: a vertex shader with stream output can have its stream rasterized.
+// Changed for Paneport on 2027-01-01: d3d11.checkConstantRange can turn off the check of constant reads.
 #include "d3d11_shader.hpp"
 #include "Metal.hpp"
 #include "airconv_public.h"
@@ -19,6 +20,8 @@ getGlobalShaderFlag() {
       shader_flag |= SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO;
     if (Config::getInstance().getOption<bool>("d3d11.defuseFma", false))
       shader_flag |= SM50_SHADER_FLAG_DEFUSE_FMA;
+    if (!Config::getInstance().getOption<bool>("d3d11.checkConstantRange", true))
+      shader_flag |= SM50_SHADER_FLAG_NO_CONSTANT_RANGE;
   });
   return shader_flag;
 };

@@ -21,6 +21,7 @@
  * can have elements of three numbers.
  * Changed for Paneport on 2027-01-01: a gather takes offsets from -32 to 31, also when the shader computes them.
  * Constants past the end of what is bound are 0.
+ * Changed for Paneport on 2027-01-01: an option leaves out that check of constant reads.
  */
 
 #include "dxbc_converter_base.hpp"
@@ -84,10 +85,11 @@ Converter::LoadOperand(const SrcOperandConstantBuffer &SrcOp, mask_t Mask) {
   auto Row = LoadOperandIndex(SrcOp.regindex);
 
   /* Direct3D gives 0 for a row that is not bound. Row 0 always is: where nothing is bound, the
-     table names a buffer of zeros. */
+     table names a buffer of zeros. A program that never reads past the end can turn the check off,
+     and a shader then gets what lies behind. */
   llvm::Value *IsBound = nullptr;
   auto ConstRow = llvm::dyn_cast<llvm::ConstantInt>(Row);
-  if (descriptor->Rows && !(ConstRow && ConstRow->isZero())) {
+  if (air.checksConstantRange() && descriptor->Rows && !(ConstRow && ConstRow->isZero())) {
     IsBound = ir.CreateICmpULT(Row, descriptor->Rows);
     /* A computed row can be so far away that no memory is there. A fixed one is at most 64 KiB
        away, and its address stays fixed, so that the compiler of Metal can still join the reads of
