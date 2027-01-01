@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-31: a texture of signed whole numbers can be cleared through an unsigned view.
+// Changed for Paneport on 2027-01-01: a depth stencil view that is made without a description is not read-only.
 #include "d3d11_device.hpp"
 #include "d3d11_private.h"
 #include "dxmt_format.hpp"
@@ -107,6 +108,7 @@ HRESULT ExtractEntireResourceViewDescription<D3D11_TEXTURE1D_DESC,
     const D3D11_TEXTURE1D_DESC *pResourceDesc,
     D3D11_DEPTH_STENCIL_VIEW_DESC *pViewDescOut) {
   pViewDescOut->Format = pResourceDesc->Format;
+  pViewDescOut->Flags = 0;
 
   if (pResourceDesc->ArraySize == 1) {
     pViewDescOut->ViewDimension = D3D11_DSV_DIMENSION_TEXTURE1D;
@@ -198,6 +200,7 @@ HRESULT ExtractEntireResourceViewDescription<D3D11_TEXTURE2D_DESC1,
     const D3D11_TEXTURE2D_DESC1 *pResourceDesc,
     D3D11_DEPTH_STENCIL_VIEW_DESC *pViewDescOut) {
   pViewDescOut->Format = pResourceDesc->Format;
+  pViewDescOut->Flags = 0;
   if (pResourceDesc->SampleDesc.Count == 1) {
     if (pResourceDesc->ArraySize == 1) {
       pViewDescOut->ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
