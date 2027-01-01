@@ -1,10 +1,12 @@
 // Changed for Paneport on 2026-12-03: presents into no drawable when the layer gives none.
 // Changed for Paneport on 2026-12-23: draws the image into a part of the drawable when the display driver asks for it.
+// Changed for Paneport on 2027-01-01: names the pipelines that Metal refuses, and shows black then.
 
 #include <algorithm>
 #include "Metal.hpp"
 #include "dxmt_format.hpp"
 #include "dxmt_presenter.hpp"
+#include "log/log.hpp"
 #include "util_likely.hpp"
 
 
@@ -188,9 +190,16 @@ Presenter::encodeCommands(
     return drawable;
   }
 
+  double width = layer_props_.drawable_width;
+  double height = layer_props_.drawable_height;
+  // The blit reads the back buffer at the drawable's position, so it cannot draw into a part.
+  bool is_blit = !picture.is_part && backbuffer.width() == (uint64_t)width && backbuffer.height() == (uint64_t)height;
+  WMT::RenderPipelineState pipeline = is_blit ? present_blit_ : present_scale_;
+
   WMTRenderPassInfo info;
   WMT::InitializeRenderPassInfo(info);
-  info.colors[0].load_action = picture.is_part ? WMTLoadActionClear : WMTLoadActionDontCare;
+  // Without a pipeline the draw is left out, and a drawable that is not cleared shows old memory.
+  info.colors[0].load_action = picture.is_part || !pipeline ? WMTLoadActionClear : WMTLoadActionDontCare;
   info.colors[0].clear_color = {0.0, 0.0, 0.0, 1.0};
   info.colors[0].store_action = WMTStoreActionStore;
   info.colors[0].texture = drawable.texture();
@@ -199,16 +208,7 @@ Presenter::encodeCommands(
   encoder.setFragmentTexture(backbuffer, 0);
   encoder.setFragmentTexture(gamma_lut_texture_, 1);
 
-  double width = layer_props_.drawable_width;
-  double height = layer_props_.drawable_height;
-
   encoder.setFragmentBytes(&metadata, sizeof(metadata), 0);
-  // The blit reads the back buffer at the drawable's position, so it cannot draw into a part.
-  if (!picture.is_part && backbuffer.width() == (uint64_t)width && backbuffer.height() == (uint64_t)height) {
-    encoder.setRenderPipelineState(present_blit_);
-  } else {
-    encoder.setRenderPipelineState(present_scale_);
-  }
   if (picture.is_part) {
     encoder.setViewport(
         {(double)picture.x, (double)picture.y, (double)picture.width, (double)picture.height, 0, 1}
@@ -217,7 +217,11 @@ Presenter::encodeCommands(
   } else {
     encoder.setViewport({0, 0, width, height, 0, 1});
   }
-  encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+  // Each call reaches Metal by itself, where nothing leaves out a draw without a pipeline.
+  if (pipeline) {
+    encoder.setRenderPipelineState(pipeline);
+    encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+  }
   update_fences(encoder);
   encoder.endEncoding();
 
@@ -258,6 +262,19 @@ Presenter::buildRenderPipelineState(bool is_pq, bool with_hdr_metadata, bool is_
   constants[0].data.set(&false_data);
   auto fs_present_quad_scaled =
       library.newFunctionWithConstants("fs_present_quad", constants, std::size(constants), error);
+
+  present_blit_ = nullptr;
+  present_scale_ = nullptr;
+  if (!vs_present_quad || !fs_present_quad || !fs_present_quad_scaled) {
+    ERR("Presenter: the functions that show a frame are missing, the screen stays black");
+    return;
+  }
+  // Each pipeline is reported at once, because the next one overwrites the reason.
+  auto report_refused = [&error](bool made) {
+    if (!made)
+      ERR("Presenter: Metal refused a pipeline that shows a frame, the screen may stay black: ",
+          error ? error.description().getUTF8String() : "no reason given");
+  };
   {
     WMTRenderPipelineInfo present_pipeline;
     WMT::InitializeRenderPipelineInfo(present_pipeline);
@@ -265,8 +282,10 @@ Presenter::buildRenderPipelineState(bool is_pq, bool with_hdr_metadata, bool is_
     present_pipeline.vertex_function = vs_present_quad;
     present_pipeline.fragment_function = fs_present_quad;
     present_blit_ = device_.newRenderPipelineState(present_pipeline, error);
+    report_refused(bool(present_blit_));
     present_pipeline.fragment_function = fs_present_quad_scaled;
     present_scale_ = device_.newRenderPipelineState(present_pipeline, error);
+    report_refused(bool(present_scale_));
   }
 }
 
