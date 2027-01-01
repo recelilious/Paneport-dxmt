@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-31: an element that is not in its buffer gives the defaults of its format.
+ * Changed for Paneport on 2027-01-01: two formats that Metal lacks.
  */
 
 #include "air_vertex_puller.hpp"
@@ -54,6 +55,7 @@ GetVertexFormatSize(MTLVertexFormat format) {
   case MTLVertexFormat::Char4Normalized:
   case MTLVertexFormat::Int1010102Normalized:
   case MTLVertexFormat::UInt1010102Normalized:
+  case MTLVertexFormat::UInt1010102:
     return {4, 4};
   case MTLVertexFormat::UShort:
   case MTLVertexFormat::Short:
@@ -91,6 +93,7 @@ GetVertexFormatSize(MTLVertexFormat format) {
     return {16, 4};
   case MTLVertexFormat::FloatRG11B10:
   case MTLVertexFormat::FloatRGB9E5:
+  case MTLVertexFormat::UChar4Normalized_BGRX:
     return {4, 3};
   case MTLVertexFormat::Invalid:
     break;
@@ -177,6 +180,14 @@ VertexPuller::PullVec4Checked(MTLVertexFormat format, llvm::Value *BaseAddress, 
     value = LoadFromDeviceBuffer(FixedVectorType::get(ir.getInt8Ty(), 4), BaseAddress, ByteOffset, 0, 1);
     value = ir.CreateZExt(value, FixedVectorType::get(ir.getInt32Ty(), 4));
     break;
+  case MTLVertexFormat::UInt1010102: {
+    auto packed = LoadFromDeviceBuffer(ir.getInt32Ty(), BaseAddress, ByteOffset, 0, 4);
+    value = PoisonValue::get(FixedVectorType::get(ir.getInt32Ty(), 4));
+    for (uint32_t i = 0; i < 3; i++)
+      value = ir.CreateInsertElement(value, ir.CreateAnd(ir.CreateLShr(packed, i * 10), 0x3ff), (uint64_t)i);
+    value = ir.CreateInsertElement(value, ir.CreateLShr(packed, 30), 3ull);
+    break;
+  }
   case MTLVertexFormat::Short:
     value = LoadFromDeviceBuffer(ir.getInt16Ty(), BaseAddress, ByteOffset, 0, 2);
     value = ir.CreateSExt(value, ir.getInt32Ty());
@@ -284,6 +295,7 @@ VertexPuller::PullVec4Checked(MTLVertexFormat format, llvm::Value *BaseAddress, 
   case MTLVertexFormat::UChar2Normalized:
   case MTLVertexFormat::UChar4Normalized:
   case MTLVertexFormat::UChar4Normalized_BGRA:
+  case MTLVertexFormat::UChar4Normalized_BGRX:
   case MTLVertexFormat::CharNormalized:
   case MTLVertexFormat::Char2Normalized:
   case MTLVertexFormat::Char4Normalized:
@@ -353,6 +365,7 @@ VertexPuller::UnpackFVec4(MTLVertexFormat format, llvm::Value *BaseAddress, llvm
     break;
   case MTLVertexFormat::UChar4Normalized:
   case MTLVertexFormat::UChar4Normalized_BGRA:
+  case MTLVertexFormat::UChar4Normalized_BGRX:
     op = "unorm4x8.v4f32";
     src_type = ir.getInt32Ty();
     align = 1;
@@ -431,8 +444,11 @@ VertexPuller::UnpackFVec4(MTLVertexFormat format, llvm::Value *BaseAddress, llvm
   assert(src_type && dst_type);
   llvm::Value *ret =
       CallUnpackImpl(op, LoadFromDeviceBuffer(src_type, BaseAddress, AlignedOffset, 0, align), src_type, dst_type);
-  if (format == MTLVertexFormat::UChar4Normalized_BGRA) {
+  if (format == MTLVertexFormat::UChar4Normalized_BGRA || format == MTLVertexFormat::UChar4Normalized_BGRX) {
     ret = ir.CreateShuffleVector(ret, {2, 1, 0, 3});
+  }
+  if (format == MTLVertexFormat::UChar4Normalized_BGRX) {
+    ret = ir.CreateInsertElement(ret, air.getFloat(1.0f), 3ull); // the fourth byte means nothing
   }
   if (dst_type == ir.getFloatTy()) {
     ret = ir.CreateInsertElement(PoisonValue::get(FixedVectorType::get(ir.getFloatTy(), 4)), ret, 0ull);

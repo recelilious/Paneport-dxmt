@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-31: typed formats of depth with stencil have a linear layout for staging textures.
 // Changed for Paneport on 2026-12-31 and 2027-01-01: the colors that a format stores as given bits.
+// Changed for Paneport on 2027-01-01: R10G10B10A2_UINT and B8G8R8X8_UNORM are vertex formats.
 #include "ftl.hpp"
 #include "dxmt_format.hpp"
 #include "util_error.hpp"
@@ -599,6 +600,7 @@ MTLQueryDXGIFormat(WMT::Device device, uint32_t format, MTL_DXGI_FORMAT_DESC &de
   }
   case DXGI_FORMAT_R10G10B10A2_UINT: {
     description.PixelFormat = WMTPixelFormatRGB10A2Uint;
+    description.AttributeFormat = WMTAttributeFormatUInt1010102;
     description.BytesPerTexel = 4;
     break;
   }
@@ -981,6 +983,7 @@ MTLQueryDXGIFormat(WMT::Device device, uint32_t format, MTL_DXGI_FORMAT_DESC &de
   }
   case DXGI_FORMAT_B8G8R8X8_UNORM: {
     description.PixelFormat = WMTPixelFormatBGRX8Unorm;
+    description.AttributeFormat = WMTAttributeFormatUChar4Normalized_BGRX;
     description.BytesPerTexel = 4;
     break;
   }

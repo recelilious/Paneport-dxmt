@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  *
  * Changed for Paneport on 2026-12-31: an element that is not in its buffer gives the defaults of its format.
+ * Changed for Paneport on 2027-01-01: two formats that Metal lacks.
  */
 
 #pragma once
@@ -84,6 +85,9 @@ enum class MTLVertexFormat {
   Half = 53,
   FloatRG11B10 = 54,
   FloatRGB9E5 = 55,
+  // not formats of Metal, the same numbers as in winemetal.h
+  UInt1010102 = 0x101,
+  UChar4Normalized_BGRX = 0x102,
 };
 
 class VertexPuller {
