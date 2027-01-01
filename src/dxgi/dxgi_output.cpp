@@ -1,4 +1,5 @@
 // Changed for Paneport on 2027-01-01: WaitForVBlank waits at the rate of the display mode.
+// Changed for Paneport on 2027-01-01: the modes are listed for the float format too.
 
 #include <algorithm>
 #include <numeric>
@@ -30,10 +31,10 @@ uint32_t GetMonitorFormatBpp(DXGI_FORMAT Format) {
   case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
   case DXGI_FORMAT_R10G10B10A2_UNORM:
   case DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM:
-    return 32;
-
+  // The display driver lists modes of 32 bits only, and Windows gives the same modes for this
+  // format.
   case DXGI_FORMAT_R16G16B16A16_FLOAT:
-    return 64;
+    return 32;
 
   default:
     Logger::warn(str::format("GetMonitorFormatBpp: Unknown format: ", Format));

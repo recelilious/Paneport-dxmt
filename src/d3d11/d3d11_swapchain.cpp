@@ -4,6 +4,7 @@
 // Changed for Paneport on 2026-12-24: ResizeBuffers keeps the buffer count that it is given.
 // Changed for Paneport on 2026-12-31: the present intervals keep their length after full screen.
 // Changed for Paneport on 2027-01-01: at the end of a process a swapchain waits for no thread that is gone.
+// Changed for Paneport on 2027-01-01: full screen in the float format.
 #include "d3d11_swapchain.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
@@ -89,10 +90,9 @@ GetMonitorFormatBpp(DXGI_FORMAT Format) {
   case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
   case DXGI_FORMAT_R10G10B10A2_UNORM:
   case DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM:
-    return 32;
-
+  // The display driver has modes of 32 bits only, and the layer takes this format in any of them.
   case DXGI_FORMAT_R16G16B16A16_FLOAT:
-    return 64;
+    return 32;
 
   default:
     Logger::warn(str::format("GetMonitorFormatBpp: Unknown format: ", Format));
