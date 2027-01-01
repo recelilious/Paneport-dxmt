@@ -1,6 +1,8 @@
 // Changed for Paneport on 2026-12-31: a depth stencil state writes no plane that the view shows as read-only.
 // Changed for Paneport on 2027-01-01: a rasterizer state knows whether the depth has 24 bits in
 // Direct3D.
+// Changed for Paneport on 2027-01-01: a rasterizer state gives the part of the depth bias that the
+// viewport carries.
 #pragma once
 
 #include "com/com_guid.hpp"
@@ -16,6 +18,9 @@ DEFINE_COM_INTERFACE("03629ed8-bcdd-4582-8997-3817209a34f4",
     : public ID3D11RasterizerState2 {
   /** \param unorm24_depth the depth buffer has 24 bits in Direct3D, whatever Metal keeps it in */
   virtual void SetupRasterizerState(wmtcmd_render_setrasterizerstate& cmd, bool unorm24_depth) = 0;
+  /** \returns what the depths of the viewports are moved by for triangles on a depth buffer of
+      24 bits. SetupRasterizerState() leaves that part of the bias out. */
+  virtual double GetViewportDepthBias() = 0;
   virtual bool IsScissorEnabled() = 0;
   virtual uint32_t UAVOnlySampleCount() = 0;
 };

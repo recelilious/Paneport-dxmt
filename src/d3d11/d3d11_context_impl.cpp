@@ -36,6 +36,9 @@
  *
  * Changed for Paneport on 2027-01-01: a rasterizer state is told whether the depth has 24 bits.
  * Constant buffers are bound with the length of their range.
+ *
+ * Changed for Paneport on 2027-01-01: the viewport carries the constant depth bias of a state that
+ * also has a slope on 24-bit depth.
  */
 
 #include "Metal.hpp"
@@ -5056,6 +5059,32 @@ public:
     return DrawCallStatus::Ordinary;
   }
 
+  /**
+  Whether the rasterizer gets triangles, and not points or lines. \p status is that of the draw's
+  pipeline.
+  */
+  bool
+  DrawsTriangles(DrawCallStatus status) {
+    switch (status) {
+    case DrawCallStatus::Tessellation:
+      return true; // other output is refused
+    case DrawCallStatus::Geometry:
+      return GetManagedShader<PipelineStage::Geometry>()->reflection().GeometryShader.OutputsTriangles;
+    default:
+      break;
+    }
+    switch (state_.InputAssembler.Topology) {
+    case D3D_PRIMITIVE_TOPOLOGY_POINTLIST:
+    case D3D_PRIMITIVE_TOPOLOGY_LINELIST:
+    case D3D_PRIMITIVE_TOPOLOGY_LINESTRIP:
+    case D3D_PRIMITIVE_TOPOLOGY_LINELIST_ADJ:
+    case D3D_PRIMITIVE_TOPOLOGY_LINESTRIP_ADJ:
+      return false;
+    default:
+      return true;
+    }
+  }
+
   template <bool IndexedDraw>
   DrawCallStatus
   PreDraw() {
@@ -5093,6 +5122,7 @@ public:
         state_.OutputMerger.DSV->GetDesc(&dsv_desc);
         unorm24_depth = dsv_desc.Format == DXGI_FORMAT_D24_UNORM_S8_UINT;
       }
+      state_viewport_depth_bias_ = unorm24_depth ? state->GetViewportDepthBias() : 0.0;
       EmitST([state, unorm24_depth](ArgumentEncodingContext& enc) {
         auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setrasterizerstate>();
         cmd.type = WMTRenderCommandSetRasterizerState;
@@ -5115,14 +5145,22 @@ public:
     IMTLD3D11RasterizerState *current_rs =
         state_.Rasterizer.RasterizerState ? state_.Rasterizer.RasterizerState : default_rasterizer_state;
     bool allow_scissor = current_rs->IsScissorEnabled();
-    if (dirty_state.any(DirtyState::Viewport)) {
+    // Direct3D biases triangles only, so another topology can change what the viewport carries
+    double viewport_depth_bias =
+        state_viewport_depth_bias_ != 0.0 && DrawsTriangles(status) ? state_viewport_depth_bias_ : 0.0;
+    if (dirty_state.any(DirtyState::Viewport) || viewport_depth_bias != encoded_viewport_depth_bias_) {
+      encoded_viewport_depth_bias_ = viewport_depth_bias;
       // Metal takes no empty list. Without a viewport nothing is rasterized, but stream output is written.
       auto viewports = AllocateCommandData<WMTViewport>(std::max(1u, state_.Rasterizer.NumViewports));
       viewports[0] = {};
       for (unsigned i = 0; i < state_.Rasterizer.NumViewports; i++) {
         auto &d3dViewport = state_.Rasterizer.viewports[i];
-        viewports[i] = {d3dViewport.TopLeftX, d3dViewport.TopLeftY, d3dViewport.Width,
-                        d3dViewport.Height,   d3dViewport.MinDepth, d3dViewport.MaxDepth};
+        viewports[i] = {d3dViewport.TopLeftX,
+                        d3dViewport.TopLeftY,
+                        d3dViewport.Width,
+                        d3dViewport.Height,
+                        d3dViewport.MinDepth + viewport_depth_bias,
+                        d3dViewport.MaxDepth + viewport_depth_bias};
       }
       EmitST([viewports = std::move(viewports)](ArgumentEncodingContext& enc) {
         auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setviewports>();
@@ -5376,6 +5414,8 @@ protected:
   SM50_INDEX_BUFFER_FORMAT mesh_pipeline_index_format_ = SM50_INDEX_BUFFER_FORMAT_NONE;
   uint32_t vertex_buffer_table_slots_ = 0; // of the table of vertex buffers that was encoded last
   bool stream_output_only_pass_ = false; // the current pass has no attachment and no UAV
+  double state_viewport_depth_bias_ = 0.0;   // for the viewports of triangles, by the raster state
+  double encoded_viewport_depth_bias_ = 0.0; // what the viewports that were encoded last carry
   ContextInternalState &ctx_state;
   ContextInternalState::device_mutex_t &mutex;
 

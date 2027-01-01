@@ -2,6 +2,7 @@
 // Changed for Paneport on 2026-12-31: finds the geometry shaders that only pass their triangle on, and rasterizes
 // the stream of a vertex shader with stream output when it is wanted.
 // Changed for Paneport on 2027-01-01: passes on whether reads of constants are checked.
+// Changed for Paneport on 2027-01-01: says whether a geometry shader emits triangles.
 #include "dxbc_converter.hpp"
 #include "DXBCParser/BlobContainer.h"
 #include "DXBCParser/ShaderBinary.h"
@@ -1332,6 +1333,8 @@ AIRCONV_API int SM50Initialize(
         pRefl->GeometryShader.GSPassThrough = ~0u;
       }
       pRefl->GeometryShader.Primitive = sm50_shader->gs_input_primitive;
+      pRefl->GeometryShader.OutputsTriangles =
+        sm50_shader->gs_output_topology == microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
     }
     if (sm50_shader->shader_type == microsoft::D3D10_SB_PIXEL_SHADER) {
       pRefl->PixelShader.ValidRenderTargets = sm50_shader->pso_valid_output_reg_mask;

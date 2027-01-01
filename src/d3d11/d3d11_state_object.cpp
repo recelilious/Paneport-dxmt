@@ -18,6 +18,7 @@
  * Changed for Paneport on 2026-12-31: a depth stencil state writes no plane that the view shows as read-only.
  * Changed for Paneport on 2027-01-01: a constant depth bias on 24-bit depth is the same at every
  * depth.
+ * Changed for Paneport on 2027-01-01: that holds beside a slope as well.
  */
 
 
@@ -459,19 +460,24 @@ public:
     cmd.scole_scale = desc_.SlopeScaledDepthBias;
     cmd.depth_bias_clamp = desc_.DepthBiasClamp;
 
-    if (unorm24_depth && desc_.DepthBias && desc_.SlopeScaledDepthBias == 0.0f) {
-      /* One unit is 2^-24 at every depth there. Metal keeps this depth as floats, where a unit
-         shrinks with the depth. Its clamp does not: with a bias that is far too large, the clamp
-         alone is what is added. A state with a slope keeps the float rule, because the clamp would
-         limit the slope's part too. */
-      float bias = float(desc_.DepthBias) / float(1 << 24);
-      if (desc_.DepthBiasClamp > 0.0f)
-        bias = std::min(bias, desc_.DepthBiasClamp);
-      else if (desc_.DepthBiasClamp < 0.0f)
-        bias = std::max(bias, desc_.DepthBiasClamp);
-      /* Large enough down to a depth of 2^-41, and small enough to stay finite. */
-      cmd.depth_bias = bias < 0.0f ? -0x1p64f : 0x1p64f;
-      cmd.depth_bias_clamp = bias;
+    if (unorm24_depth) {
+      switch (GetUnorm24BiasWay()) {
+      case Unorm24BiasWay::Float:
+        break;
+      case Unorm24BiasWay::Clamp:
+        /* The bias is large enough down to a depth of 2^-41, and small enough to stay finite. */
+        cmd.depth_bias = desc_.DepthBias < 0 ? -0x1p64f : 0x1p64f;
+        cmd.scole_scale = 0.0f;
+        cmd.depth_bias_clamp = IsUnorm24BiasPastClamp() ? desc_.DepthBiasClamp : float(GetUnorm24Bias());
+        break;
+      case Unorm24BiasWay::Viewport:
+        /* Direct3D limits the sum of both parts, so the slope gets what the constant part leaves of
+           the limit. A clamp of 0 is none. */
+        cmd.depth_bias = 0.0f;
+        if (desc_.DepthBiasClamp != 0.0f)
+          cmd.depth_bias_clamp = float(desc_.DepthBiasClamp - GetUnorm24Bias());
+        break;
+      }
     }
 
     cmd.winding = desc_.FrontCounterClockwise ? WMTWindingCounterClockwise: WMTWindingClockwise;
@@ -489,11 +495,43 @@ public:
     // desc_.ForcedSampleCount : handled outside
   }
 
+  double GetViewportDepthBias() {
+    return GetUnorm24BiasWay() == Unorm24BiasWay::Viewport ? GetUnorm24Bias() : 0.0;
+  }
+
   bool IsScissorEnabled() { return desc_.ScissorEnable; }
 
   uint32_t UAVOnlySampleCount() { return std::max(1u, desc_.ForcedSampleCount); }
 
 private:
+  /* One unit of DepthBias is 2^-24 at every depth of a 24-bit depth buffer. Metal keeps this depth
+     as floats, where a unit shrinks with the depth, so the constant part takes another way. */
+  enum class Unorm24BiasWay {
+    Float,    // as on a float depth buffer: without a constant part that is right
+    Clamp,    // Metal's clamp does not shrink: with a bias that is far too large, it alone is added
+    Viewport, // the depths of the viewport are moved by the constant part, and Metal adds the slope
+  };
+
+  double GetUnorm24Bias() const { return double(desc_.DepthBias) / double(1 << 24); }
+
+  bool IsUnorm24BiasPastClamp() const {
+    return (desc_.DepthBiasClamp > 0.0f && GetUnorm24Bias() >= desc_.DepthBiasClamp) ||
+           (desc_.DepthBiasClamp < 0.0f && GetUnorm24Bias() <= desc_.DepthBiasClamp);
+  }
+
+  Unorm24BiasWay GetUnorm24BiasWay() const {
+    if (!desc_.DepthBias)
+      return Unorm24BiasWay::Float;
+    if (desc_.SlopeScaledDepthBias == 0.0f)
+      return Unorm24BiasWay::Clamp;
+    if (!IsUnorm24BiasPastClamp())
+      return Unorm24BiasWay::Viewport;
+    /* A slope with the sign of the constant part cannot bring the sum back below the limit. One
+       with the other sign can, which neither way can express. */
+    return (desc_.DepthBias < 0) == (desc_.SlopeScaledDepthBias < 0.0f) ? Unorm24BiasWay::Clamp
+                                                                       : Unorm24BiasWay::Float;
+  }
+
   const D3D11_RASTERIZER_DESC2 desc_;
   MTLD3D10RasterizerState d3d10_;
 };

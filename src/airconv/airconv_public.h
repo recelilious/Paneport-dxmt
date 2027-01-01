@@ -4,6 +4,8 @@
 // Changed for Paneport on 2027-01-01: a new version of the generated shaders, which know the length
 // of a constant buffer.
 // Changed for Paneport on 2027-01-01: a flag leaves out the check of that length.
+// Changed for Paneport on 2027-01-01: the reflection of a geometry shader says whether it emits
+// triangles.
 #include "stddef.h"
 #include "stdint.h"
 #include "stdbool.h"
@@ -100,6 +102,7 @@ struct MTL_GEOMETRY_SHADER_REFLECTION {
     uint32_t GSPassThrough;
   };
   uint32_t Primitive;
+  uint32_t OutputsTriangles;
 };
 
 struct MTL_POST_TESSELLATOR_REFLECTION {
