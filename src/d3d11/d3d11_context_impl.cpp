@@ -40,6 +40,9 @@
  *
  * Changed for Paneport on 2027-01-01: the viewport carries the constant depth bias of a state that
  * also has a slope on 24-bit depth.
+ *
+ * Changed for Paneport on 2027-01-02: GenerateMips leaves out a texture that was not made for it and one of whole
+ * numbers.
  */
 
 #include "Metal.hpp"
@@ -1037,8 +1040,14 @@ public:
       if (desc.ViewDimension == D3D11_SRV_DIMENSION_BUFFER || desc.ViewDimension == D3D11_SRV_DIMENSION_BUFFEREX) {
         return;
       }
+      // As on Windows, only a texture that was made for it gets its levels written.
+      if (!(srv->resource_->misc_flags_ & D3D11_RESOURCE_MISC_GENERATE_MIPS))
+        return;
       SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
       EmitOP([tex = srv->texture(), viewId = srv->viewId()](ArgumentEncodingContext &enc) {
+        // Metal cannot filter whole numbers, and the attempt hangs the GPU.
+        if (IsIntegerFormat(tex->pixelFormat(viewId)))
+          return;
         // workaround: mipmap generation of a8unorm is borked, so use a r8unorm view
         auto fixedViewId = viewId;
         if (tex->pixelFormat(viewId) == WMTPixelFormatA8Unorm) {

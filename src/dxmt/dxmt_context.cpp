@@ -20,6 +20,7 @@
 // Changed for Paneport on 2026-12-31: stream output goes on where it ended and stops at the end of the buffers.
 // Changed for Paneport on 2026-12-31: a clear of one slice of a 3D texture clears that slice.
 // Changed for Paneport on 2027-01-01: the table of constant buffers holds their lengths.
+// Changed for Paneport on 2027-01-02: a slot without a sampler filters linearly between all levels.
 #include "dxmt_context.hpp"
 #include "Metal.hpp"
 #include "dxmt_command_queue.hpp"
@@ -44,6 +45,7 @@ ArgumentEncodingContext::ArgumentEncodingContext(CommandQueue &queue, WMT::Devic
     tile_barrier_cmd(device, lib, *this),
     timestamp_state_(device),
     queue_(queue) {
+  // A slot without a sampler has Direct3D's default: linear filters between all levels, clamped to the edge.
   dummy_sampler_info_.support_argument_buffers = true;
   dummy_sampler_info_.border_color = WMTSamplerBorderColorTransparentBlack;
   dummy_sampler_info_.compare_function = WMTCompareFunctionNever;
@@ -51,9 +53,9 @@ ArgumentEncodingContext::ArgumentEncodingContext(CommandQueue &queue, WMT::Devic
   dummy_sampler_info_.r_address_mode = WMTSamplerAddressModeClampToEdge;
   dummy_sampler_info_.s_address_mode = WMTSamplerAddressModeClampToEdge;
   dummy_sampler_info_.t_address_mode = WMTSamplerAddressModeClampToEdge;
-  dummy_sampler_info_.min_filter = WMTSamplerMinMagFilterNearest;
-  dummy_sampler_info_.mag_filter = WMTSamplerMinMagFilterNearest;
-  dummy_sampler_info_.mip_filter = WMTSamplerMipFilterNotMipmapped;
+  dummy_sampler_info_.min_filter = WMTSamplerMinMagFilterLinear;
+  dummy_sampler_info_.mag_filter = WMTSamplerMinMagFilterLinear;
+  dummy_sampler_info_.mip_filter = WMTSamplerMipFilterLinear;
   dummy_sampler_info_.lod_min_clamp = 0.0f;
   dummy_sampler_info_.lod_max_clamp = FLT_MAX;
   dummy_sampler_info_.max_anisotroy = 1;

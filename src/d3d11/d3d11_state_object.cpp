@@ -19,6 +19,7 @@
  * Changed for Paneport on 2027-01-01: a constant depth bias on 24-bit depth is the same at every
  * depth.
  * Changed for Paneport on 2027-01-01: that holds beside a slope as well.
+ * Changed for Paneport on 2027-01-02: destination alpha counts as 1 for a target without alpha.
  */
 
 
@@ -319,6 +320,18 @@ public:
 
   bool IsDualSourceBlending() { return dual_source_blending_; }
 
+  static WMTBlendFactor WithDestinationAlphaOne(WMTBlendFactor factor) {
+    switch (factor) {
+    case WMTBlendFactorDestinationAlpha:
+      return WMTBlendFactorOne;
+    case WMTBlendFactorOneMinusDestinationAlpha:
+    case WMTBlendFactorSourceAlphaSaturated:
+      return WMTBlendFactorZero;
+    default:
+      return factor;
+    }
+  }
+
   void SetupMetalPipelineDescriptor(WMTRenderPipelineBlendInfo *info, uint32_t num_rt, uint32_t valid_rt) {
     for (unsigned rt = 0; rt < num_rt; rt++) {
       if (!(valid_rt & (1 << rt)))
@@ -339,6 +352,12 @@ public:
         attachment_desc.src_rgb_blend_factor = kBlendFactorMap[renderTarget.SrcBlend];
         attachment_desc.dst_alpha_blend_factor = kBlendAlphaFactorMap[renderTarget.DestBlendAlpha];
         attachment_desc.dst_rgb_blend_factor = kBlendFactorMap[renderTarget.DestBlend];
+        // A target without alpha counts as one with alpha 1. Metal's BGRA8 behind it has the alpha that was written to
+        // it, so the factors that read it are replaced. The whole field is compared: its bits are in other swizzles too.
+        if ((attachment_desc.pixel_format & WMTPixelFormatCustomSwizzle) == WMTPixelFormatAlphaIsOne) {
+          attachment_desc.src_rgb_blend_factor = WithDestinationAlphaOne(attachment_desc.src_rgb_blend_factor);
+          attachment_desc.dst_rgb_blend_factor = WithDestinationAlphaOne(attachment_desc.dst_rgb_blend_factor);
+        }
       }
     }
     /*

@@ -3,6 +3,7 @@
 // queries of stream output. EnqueueSetEvent sets the event. The formats of three 32-bit numbers are for buffers only.
 // Changed for Paneport on 2027-01-01: a device finishes its queue before its own parts go.
 // Changed for Paneport on 2027-01-02: block-compressed formats have no quality levels.
+// Changed for Paneport on 2027-01-02: no mip generation for formats of whole numbers.
 #include "com/com_guid.hpp"
 #include "d3d11_fence.hpp"
 #include "d3d11_input_layout.hpp"
@@ -511,7 +512,9 @@ public:
                           D3D11_FORMAT_SUPPORT_CAST_WITHIN_BIT_LAYOUT;
 
       if (!(metal_format.Flag & (MTL_DXGI_FORMAT_BC | MTL_DXGI_FORMAT_DEPTH_PLANER | MTL_DXGI_FORMAT_STENCIL_PLANER))) {
-        outFormatSupport |= D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_MIP_AUTOGEN;
+        outFormatSupport |= D3D11_FORMAT_SUPPORT_BUFFER;
+        if (!IsIntegerFormat(metal_format.PixelFormat))
+          outFormatSupport |= D3D11_FORMAT_SUPPORT_MIP_AUTOGEN;
       }
 
       if (metal_format.Flag & MTL_DXGI_FORMAT_BACKBUFFER) {

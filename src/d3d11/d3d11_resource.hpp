@@ -1,4 +1,5 @@
 // Changed for Paneport on 2027-01-02: a check of the levels and slices that a view names.
+// Changed for Paneport on 2027-01-02: a resource keeps its flags at hand.
 #pragma once
 #include "dxmt_buffer.hpp"
 #include "dxmt_dynamic.hpp"
@@ -141,6 +142,7 @@ struct D3D11ResourceCommon : ID3D11Resource {
   Rc<Buffer> buffer_{};
   Rc<Texture> texture_{};
   uint32_t bind_flags_{};
+  uint32_t misc_flags_{};
   Rc<KeyedMutex> keyed_mutex_{};
 
   const Rc<Buffer> &buffer() const {
@@ -199,6 +201,7 @@ public:
       d3d10(reinterpret_cast<tag::COM *>(this), device->GetImmediateContextPrivate()),
       dxgi_surface(this) {
     this->bind_flags_ = desc.BindFlags;
+    this->misc_flags_ = desc.MiscFlags;
   }
 
   template <std::size_t n> HRESULT ResolveBase(REFIID riid, void **ppvObject) {
