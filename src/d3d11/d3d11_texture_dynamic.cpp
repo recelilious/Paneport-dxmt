@@ -1,4 +1,5 @@
 // Changed for Paneport on 2026-12-31: no dynamic textures of the typed formats of depth with stencil, as before.
+// Changed for Paneport on 2027-01-02: a view of levels or slices that the texture does not have is refused.
 #include "com/com_pointer.hpp"
 #include "d3d11_device.hpp"
 #include "d3d11_texture.hpp"
@@ -88,6 +89,8 @@ public:
       ERR("DynamicTexture: Failed to create texture SRV");
       return E_FAIL;
     }
+    if (!IsViewInRange(descriptor, this->desc.MipLevels, arraySize))
+      return E_INVALIDARG;
     if (!ppView) {
       return S_FALSE;
     }

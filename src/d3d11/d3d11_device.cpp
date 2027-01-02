@@ -2,6 +2,7 @@
 // Changed for Paneport on 2026-12-31: stream output of vertex shader code, also when the stream is rasterized, and the
 // queries of stream output. EnqueueSetEvent sets the event. The formats of three 32-bit numbers are for buffers only.
 // Changed for Paneport on 2027-01-01: a device finishes its queue before its own parts go.
+// Changed for Paneport on 2027-01-02: block-compressed formats have no quality levels.
 #include "com/com_guid.hpp"
 #include "d3d11_fence.hpp"
 #include "d3d11_input_layout.hpp"
@@ -854,7 +855,8 @@ public:
     // seems some pixel format doesn't support MSAA
     // https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf
 
-    if (GetMTLDevice().supportsTextureSampleCount(SampleCount)) {
+    // a block-compressed format cannot be multisampled
+    if (!(desc.Flag & MTL_DXGI_FORMAT_BC) && GetMTLDevice().supportsTextureSampleCount(SampleCount)) {
       *pNumQualityLevels = 1; // always 1: in metal there is no concept of
                               // Quality Level (so is it in vulkan iirc)
     }

@@ -18,6 +18,7 @@
  *
  * Changed for Paneport on 2026-12-31: a shared texture is made as an ordinary one where the system shares none.
  * Changed for Paneport on 2027-01-01: a shared texture can outlive its device.
+ * Changed for Paneport on 2027-01-02: a view of levels or slices that the texture does not have is refused.
  */
 
 #include "com/com_pointer.hpp"
@@ -194,6 +195,8 @@ public:
         ))) {
       return E_FAIL;
     }
+    if (!IsViewInRange(descriptor, this->desc.MipLevels, arraySize))
+      return E_INVALIDARG;
     if (!ppView) {
       return S_FALSE;
     }
@@ -222,6 +225,8 @@ public:
         ))) {
       return E_FAIL;
     }
+    if (!IsViewInRange(descriptor, this->desc.MipLevels, arraySize))
+      return E_INVALIDARG;
     if (!ppView) {
       return S_FALSE;
     }
@@ -252,6 +257,8 @@ public:
       ERR("DeviceTexture: Failed to create texture SRV");
       return E_FAIL;
     }
+    if (!IsViewInRange(descriptor, this->desc.MipLevels, arraySize))
+      return E_INVALIDARG;
     if (!ppView) {
       return S_FALSE;
     }
@@ -281,6 +288,8 @@ public:
       ERR("DeviceTexture: Failed to create texture UAV");
       return E_FAIL;
     }
+    if (!IsViewInRange(descriptor, this->desc.MipLevels, arraySize))
+      return E_INVALIDARG;
     if (!ppView) {
       return S_FALSE;
     }

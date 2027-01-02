@@ -1,5 +1,6 @@
 // Changed for Paneport on 2026-12-31: a texture of signed whole numbers can be cleared through an unsigned view.
 // Changed for Paneport on 2027-01-01: a depth stencil view that is made without a description is not read-only.
+// Changed for Paneport on 2027-01-02: a description that Metal does not take is refused, as Windows does.
 #include "d3d11_device.hpp"
 #include "d3d11_private.h"
 #include "dxmt_format.hpp"
@@ -322,6 +323,32 @@ CreateMTLTextureDescriptorInternal(
   if ((MiscFlags & shared_flag) == shared_flag) // check mutually exclusive flags
     return E_INVALIDARG;
 
+  // Metal ends the process at many a description that it does not take. Windows refuses all of these.
+  bool is_3d = Dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D;
+  UINT max_size = is_3d ? D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION : D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+  if (Width > max_size || Height > max_size || Depth > max_size || ArraySize > D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)
+    return E_INVALIDARG;
+  // A multisampled texture has one level, so its full chain is that one.
+  if (SampleCount > 1 && MipLevels == 0)
+    MipLevels = 1;
+  UINT full_chain = 32 - __builtin_clz(Width | Height | Depth);
+  if (MipLevels > (SampleCount > 1 ? 1 : full_chain))
+    return E_INVALIDARG;
+  if ((MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) && (Width != Height || ArraySize < 6))
+    return E_INVALIDARG;
+  if (is_3d && ((metal_format.Flag & (MTL_DXGI_FORMAT_DEPTH_PLANER | MTL_DXGI_FORMAT_STENCIL_PLANER)) ||
+                (BindFlags & D3D11_BIND_DEPTH_STENCIL)))
+    return E_INVALIDARG;
+  if ((metal_format.Flag & MTL_DXGI_FORMAT_BC) &&
+      (SampleCount > 1 ||
+       (BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS))))
+    return E_INVALIDARG;
+  // A dynamic texture can be made from a buffer, and Metal has no such texture of a depth format.
+  if (Usage == D3D11_USAGE_DYNAMIC &&
+      ((BindFlags & D3D11_BIND_DEPTH_STENCIL) || Format == DXGI_FORMAT_D16_UNORM || Format == DXGI_FORMAT_D32_FLOAT ||
+       Format == DXGI_FORMAT_D24_UNORM_S8_UINT || Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT))
+    return E_INVALIDARG;
+
   if (BindFlags & D3D11_BIND_DEPTH_STENCIL) {
     switch (Format) {
     case DXGI_FORMAT_R32_TYPELESS:
@@ -343,7 +370,7 @@ CreateMTLTextureDescriptorInternal(
       break;
     default:
       ERR("Unhandled depth stencil format ", Format);
-      break;
+      return E_INVALIDARG;
     }
   }
   pDescOut->pixel_format = ORIGINAL_FORMAT(metal_format.PixelFormat);
@@ -410,7 +437,7 @@ CreateMTLTextureDescriptorInternal(
   pDescOut->options = options;
 
   if (MipLevels == 0) {
-    pDescOut->mipmap_level_count = 32 - __builtin_clz(Width | Height);
+    pDescOut->mipmap_level_count = full_chain;
   } else {
     pDescOut->mipmap_level_count = MipLevels;
   }

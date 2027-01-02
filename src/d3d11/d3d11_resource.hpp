@@ -1,3 +1,4 @@
+// Changed for Paneport on 2027-01-02: a check of the levels and slices that a view names.
 #pragma once
 #include "dxmt_buffer.hpp"
 #include "dxmt_dynamic.hpp"
@@ -613,6 +614,14 @@ HRESULT InitializeAndNormalizeViewDescriptor(
     MTLD3D11Device *pDevice, unsigned MiplevelCount, unsigned ArraySize, Texture* pTexture,
     VIEW_DESC &ViewDesc, MTL_RENDER_PASS_ATTACHMENT_DESC &AttachmentDesc, TextureViewDescriptor &Descriptor
 );
+
+// Whether a view names only levels and slices that its texture has. Windows refuses other views. Metal's view is made
+// at the first use, where nothing can be refused any more.
+inline bool
+IsViewInRange(const TextureViewDescriptor &View, uint32_t Levels, uint32_t Slices) {
+  return View.miplevelCount && View.arraySize && uint64_t(View.firstMiplevel) + View.miplevelCount <= Levels &&
+         uint64_t(View.firstArraySlice) + View.arraySize <= Slices;
+}
 
 template <typename TEXTURE_DESC>
 void GetMipmapSize(const TEXTURE_DESC *pDesc, uint32_t level, uint32_t *pWidth,

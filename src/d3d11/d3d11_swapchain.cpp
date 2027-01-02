@@ -6,6 +6,7 @@
 // Changed for Paneport on 2027-01-01: at the end of a process a swapchain waits for no thread that is gone.
 // Changed for Paneport on 2027-01-01: full screen in the float format.
 // Changed for Paneport on 2027-01-01: ResizeBuffers takes new flags.
+// Changed for Paneport on 2027-01-02: a swapchain whose back buffer cannot be made is not made.
 #include "d3d11_swapchain.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
@@ -217,8 +218,10 @@ public:
     if (desc_.BufferUsage & DXGI_USAGE_UNORDERED_ACCESS)
       backbuffer_desc_.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
 
-    // FIXME: check HRESULT!
     ResizeBuffers(0, desc_.Width, desc_.Height, DXGI_FORMAT_UNKNOWN, desc_.Flags);
+    // CreateSwapChain gives such a chain up, so it takes no screen.
+    if (!backbuffer_)
+      return;
     if (!fullscreen_desc_.Windowed)
       EnterFullscreenMode(nullptr);
   };
@@ -270,9 +273,16 @@ public:
     return Present1(sync_interval, flags, nullptr);
   };
 
+  bool HasBackBuffer() const {
+    return backbuffer_ != nullptr;
+  }
+
   HRESULT
   STDMETHODCALLTYPE
   GetBuffer(UINT buffer_idx, REFIID riid, void **surface) final {
+    // a resize that failed leaves no buffer
+    if (!backbuffer_)
+      return DXGI_ERROR_INVALID_CALL;
     if (buffer_idx == 0) {
       return backbuffer_->QueryInterface(riid, surface);
     } else {
@@ -855,7 +865,7 @@ public:
   STDMETHODCALLTYPE
   Present1(UINT SyncInterval, UINT PresentFlags,
            const DXGI_PRESENT_PARAMETERS *pPresentParameters) final {
-    if (SyncInterval > 4)
+    if (SyncInterval > 4 || !backbuffer_)
       return DXGI_ERROR_INVALID_CALL;
 
     HRESULT hr = S_OK;
@@ -1219,6 +1229,18 @@ private:
   UINT output_height_ = 0;
 };
 
+// A chain whose back buffer could not be made, for a sample count that Metal lacks for one, is no chain.
+template <typename SwapChain>
+static HRESULT
+ReturnSwapChain(SwapChain *swapchain, IDXGISwapChain1 **ppSwapChain) {
+  if (!swapchain->HasBackBuffer()) {
+    swapchain->Release();
+    return E_FAIL;
+  }
+  *ppSwapChain = swapchain;
+  return S_OK;
+}
+
 HRESULT
 CreateSwapChain(
     IDXGIFactory1 *pFactory, MTLD3D11Device *pDevice, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1 *pDesc,
@@ -1259,15 +1281,19 @@ CreateSwapChain(
   }
   if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "1") {
     // Without MetalFX the swapchain stretches the image itself, so that the output has one size.
-    *ppSwapChain = new MTLD3D11SwapChain<true>(
-        pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc, native_view, layer
+    return ReturnSwapChain(
+        new MTLD3D11SwapChain<true>(
+            pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc, native_view, layer
+        ),
+        ppSwapChain
     );
-    return S_OK;
   }
-  *ppSwapChain = new MTLD3D11SwapChain<false>(
-      pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc, native_view, layer
+  return ReturnSwapChain(
+      new MTLD3D11SwapChain<false>(
+          pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc, native_view, layer
+      ),
+      ppSwapChain
   );
-  return S_OK;
 };
 
 } // namespace dxmt
